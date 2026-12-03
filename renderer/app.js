@@ -137,7 +137,8 @@ function applyLive({ source, updatedAt, rooms: values }) {
     card.querySelector('.details').textContent = detailsText(room);
     if (room.local) card.querySelector('.badge').textContent = badgeText(room);
     const input = card.querySelector('input[type="number"]');
-    if (input && document.activeElement !== input && Number.isFinite(room.target)) input.value = String(room.target);
+    // Never under a form being filled in: an open card keeps what the user entered.
+    if (input && !card.classList.contains('flipped') && Number.isFinite(room.target)) input.value = String(room.target);
     if (before !== room.current) {
       card.classList.add('live-flash');
       setTimeout(() => card.classList.remove('live-flash'), 1500);
@@ -198,21 +199,56 @@ const badgeText = room => (!room.online ? 'Hors ligne' : room.local ? HOMEKIT_MO
   : room.manual ? 'Commande manuelle' : 'Programme automatique');
 const detailsText = room => 'Humidité ' + numeric(room.humidity) + ' % · Consigne '
   + (room.power === 'OFF' ? 'OFF' : numeric(room.target) + ' °C') + (room.heating ? ' · Chauffe en cours' : '');
+/* Room cards. The front only shows the room's state; a click (or Enter / Space) on a controllable card flips it, and
+   the back holds the controls. The card turns back only when the form is validated (a command sent) or cancelled
+   (Annuler, Échap). One card is open at a time; the hidden face is inert, so it can be neither focused nor clicked. */
+const openCard = () => $('rooms').querySelector('article.room.flipped');
+function flipCard(card, open) {
+  card.classList.toggle('flipped', open);
+  const front = card.querySelector('.front'), back = card.querySelector('.back');
+  front.inert = open; back.inert = !open;
+  front.setAttribute('aria-expanded', String(open));
+  if (open) back.querySelector('input, select, button:not(:disabled)')?.focus({ preventScroll: true });
+  else front.focus({ preventScroll: true });
+}
 function renderRooms() {
   $('rooms').replaceChildren();
   for (const room of rooms) {
     const card = node('article', undefined, 'room');
     card.dataset.room = String(room.id);
-    card.append(node('h2', room.name || 'Pièce ' + room.id), node('span', badgeText(room), 'badge'),
+    const inner = node('div', undefined, 'flip');
+    const front = node('div', undefined, 'face front');
+    front.append(node('h2', room.name || 'Pièce ' + room.id), node('span', badgeText(room), 'badge'),
       node('p', numeric(room.current) + ' °C', 'temperature'), node('p', detailsText(room), 'details'));
+    if (room.local && room.lowBattery) front.append(node('p', 'Pile faible.', 'battery'));
+    if (room.local) {
+      front.append(node('p', room.program
+        ? 'Programme : ' + (room.program.power === 'OFF' ? 'éteint' : numeric(room.program.celsius) + ' °C')
+          + ' jusqu’à ' + (room.program.until === '00:00' ? 'minuit' : room.program.until)
+        : 'Pas de copie du programme pour cette pièce.', 'details'));
+    }
+    inner.append(front);
+    card.append(inner);
     if (!room.controllable) {
-      card.append(node('p', 'Lecture seule : pièce hors ligne, type non pris en charge ou capacités manquantes.'));
+      front.append(node('p', 'Lecture seule : pièce hors ligne, type non pris en charge ou capacités manquantes.', 'readonly'));
       $('rooms').append(card); continue;
     }
+    card.classList.add('controllable');
+    front.tabIndex = 0;
+    front.setAttribute('role', 'button');
+    front.setAttribute('aria-expanded', 'false');
+    front.setAttribute('aria-label', `${room.name || 'Pièce ' + room.id} : régler le chauffage`);
+    front.append(node('p', 'Cliquer pour régler', 'flip-hint'));
+
+    const back = node('form', undefined, 'face back');
+    back.noValidate = true;
+    back.inert = true;
     const input = node('input');
-    input.type = 'number';
+    input.type = 'number'; input.required = true;
     input.min = String(room.scale.min); input.max = String(room.scale.max); input.step = String(room.scale.step);
-    input.value = String(Number.isFinite(room.target) ? room.target : room.scale.min);
+    // The room object follows the live values: the form always starts from the current setpoint.
+    const current = () => String(Number.isFinite(room.target) ? room.target : room.scale.min);
+    input.value = current();
     const label = node('label', 'Consigne (°C)'); label.append(input);
     const mode = node('select');
     for (const [value, text] of [['NEXT_TIME_BLOCK', 'Prochain créneau'], ['TIMER', 'Pendant 1 heure'], ['MANUAL', 'Jusqu’à annulation']]) {
@@ -225,26 +261,44 @@ function renderRooms() {
     const actions = [['Appliquer', 'set', 'ON'], ['Éteindre', 'set', 'OFF']];
     if (!room.local) actions.push(['Programme', 'resume', null]);
     else if (room.resume) actions.push([room.program ? 'Programme' : 'Automatique', 'resume', null]);
-    if (room.local && room.lowBattery) card.append(node('p', 'Pile faible.', 'battery'));
-    if (room.local) {
-      card.append(node('p', room.program
-        ? 'Programme : ' + (room.program.power === 'OFF' ? 'éteint' : numeric(room.program.celsius) + ' °C')
-          + ' jusqu’à ' + (room.program.until === '00:00' ? 'minuit' : room.program.until)
-        : 'Pas de copie du programme pour cette pièce.', 'details'));
-    }
+    // Validating: the command is sent, and only once it is acknowledged does the card turn back.
+    const send = (action, power) => run(async () => {
+      if (power === 'ON' && !input.reportValidity()) return;
+      const result = await call('command', activeHome.id, activeHome.generation, room.id,
+        { action, power, temperature: input.valueAsNumber, mode: mode.value, seconds: 3600 });
+      if (result.cancelled) { say('Commande annulée.'); return; }
+      say('Commande envoyée. Actualisez pour vérifier son application.');
+      // Deliberately separate command acknowledgement from a potentially failing read.
+      flipCard(card, false);
+    });
     for (const [title, action, power] of actions) {
       const button = node('button', title, title === 'Appliquer' ? 'primary' : undefined);
-      button.addEventListener('click', () => run(async () => {
-        if (power === 'ON' && !input.reportValidity()) return;
-        const result = await call('command', activeHome.id, activeHome.generation, room.id,
-          { action, power, temperature: input.valueAsNumber, mode: mode.value, seconds: 3600 });
-        if (result.cancelled) { say('Commande annulée.'); return; }
-        say('Commande envoyée. Actualisez pour vérifier son application.');
-        // Deliberately separate command acknowledgement from a potentially failing read.
-      }));
+      // Appliquer is the form's submit (Enter in the setpoint field); the others send their own command.
+      button.type = title === 'Appliquer' ? 'submit' : 'button';
+      if (button.type === 'button') button.addEventListener('click', () => send(action, power));
       buttons.append(button);
     }
-    card.append(label, duration, buttons);
+    back.addEventListener('submit', event => { event.preventDefault(); send('set', 'ON'); });
+    // Cancelling: nothing is sent, the form gets back the room's values.
+    const cancel = () => { input.value = current(); mode.selectedIndex = 0; flipCard(card, false); };
+    const close = node('button', 'Annuler', 'cancel');
+    close.type = 'button';
+    close.dataset.free = 'true';
+    close.addEventListener('click', cancel);
+    back.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); cancel(); } });
+    back.append(node('h2', room.name || 'Pièce ' + room.id), label, duration, buttons, close);
+    inner.append(back);
+
+    const open = () => {
+      if (card.classList.contains('flipped')) return;
+      const other = openCard();
+      if (other) other.querySelector('.back button.cancel').click();
+      flipCard(card, true);
+    };
+    front.addEventListener('click', open);
+    front.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
+    });
     $('rooms').append(card);
   }
   lock();
@@ -518,7 +572,7 @@ setInterval(() => {
   if (!localMode || busy || !activeHome) return;
   void loadAutopilot();
   // Never redraw the cards under a setpoint being typed.
-  if ($('history').hidden && !$('rooms').contains(document.activeElement)) run(refresh);
+  if ($('history').hidden && !$('rooms').contains(document.activeElement) && !openCard()) run(refresh);
 }, 60000);
 
 /* Internet cut and return. The main process switches modes; this page follows its notices. */
