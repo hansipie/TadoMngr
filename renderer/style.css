@@ -67,8 +67,13 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: #
   pointer-events: none; font-variant-numeric: tabular-nums; }
 .knob-number { font-size: 26px; font-weight: 600; letter-spacing: -1px; }
 .knob-unit { font-size: 13px; color: #667b7c; margin: -10px 0 0 1px; }
-.knob-bounds { position: absolute; left: 14%; right: 14%; bottom: 2%; display: flex; justify-content: space-between;
-  font-size: 11px; color: #667b7c; pointer-events: none; }
+.knob-label { position: absolute; left: var(--x); top: var(--y); transform: translate(-50%, -50%); font-size: 11px; color: #667b7c; }
+.knob-label-off { font-weight: 600; letter-spacing: .3px; }
+.knob-off { fill: #e3eaea; transition: fill .3s; }
+.knob.off .knob-fill { visibility: hidden; }
+.knob.off .knob-off { fill: #566364; }
+.knob.off .knob-label-off { color: #233739; }
+.knob.off .knob-number { font-size: 22px; letter-spacing: 1px; color: #566364; }
 @media (prefers-reduced-motion: reduce) { .knob-fill, .knob-pointer circle { transition: none; } }
 /* Duration slider under the knob: 0 → 12 h, then "sans limite"; the "prochain créneau" marker attracts the thumb. */
 .room .duration { display: grid; gap: 4px; margin: 6px 0 2px; }
