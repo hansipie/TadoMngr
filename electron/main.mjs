@@ -354,10 +354,18 @@ async function login() {
 
 /* Budget check before an operation that reaches the API. Throws when the quota cannot cover it.
    A read that would eat into the share reserved for heating commands needs an explicit yes. */
-const KIND = { homes: 'connexion', snapshot: 'pieces', history: 'historique', command: 'commandes', copy: 'autres' };
+const KIND = { homes: 'connexion', snapshot: 'pieces', history: 'historique', command: 'commandes', homeAction: 'commandes', copy: 'autres' };
+// What the confirmation of a home-wide action says.
+const HOME_ACTION_TEXT = {
+  away: ['Passer la maison en mode absent ?', 'Toutes les pièces suivent leur réglage « absent » jusqu’à votre retour (bouton « Retour à la maison »).'],
+  home: ['Repasser la maison en mode présent ?', 'Les pièces reprennent leurs consignes de présence.'],
+  off: ['Éteindre le chauffage de toutes les pièces ?', 'Jusqu’à la prochaine commande : le programme ne reprend que par « Programme ».'],
+  resume: ['Remettre toutes les pièces sur leur programme ?', 'Les commandes manuelles en cours, dans toutes les pièces, sont annulées.'],
+  boost: ['Boost : toutes les pièces à leur maximum pendant 30 minutes ?', 'Ensuite, chaque pièce reprend son programme.'],
+};
 async function budget(action, args) {
   const cost = client.cost(action, args);
-  const verdict = quota.check(cost, { command: action === 'command' });
+  const verdict = quota.check(cost, { command: ['command', 'homeAction'].includes(action) });
   if (!verdict.reserve) return;
   const { remaining, reserve } = quota.status();
   const result = await dialog.showMessageBox(mainWindow, {
@@ -512,7 +520,7 @@ async function dispatch(action, args) {
   }
   quota.begin(KIND[action]);
   try {
-    if (Object.hasOwn(KIND, action) && action !== 'command') await budget(action, args);
+    if (Object.hasOwn(KIND, action) && !['command', 'homeAction'].includes(action)) await budget(action, args);
     if (action === 'homes') return await client.homes();
     if (action === 'copy') {
       // Copy of the programmes for the local mode; the room map is refreshed first so the copy has a home.
@@ -562,6 +570,22 @@ async function dispatch(action, args) {
       // The client revalidates the session, room, capabilities, duration and payload.
       await client.command(home, generation, room, command);
       return { applied: true };
+    }
+    if (action === 'homeAction') {
+      const [home, generation, kind] = args;
+      if (!Number.isSafeInteger(home) || !['CLASSIC', 'LINE_X'].includes(generation) || !Object.hasOwn(HOME_ACTION_TEXT, kind)) {
+        throw new ProtocolError('INVALID_COMMAND');
+      }
+      const [message, detail] = HOME_ACTION_TEXT[kind];
+      const result = await dialog.showMessageBox(mainWindow, {
+        type: 'question', buttons: ['Annuler', 'Confirmer'], defaultId: 0, cancelId: 0,
+        title: 'Commande sur toute la maison', message,
+        detail: detail + ' Maison ' + home + '. Cette action modifie votre installation.',
+      });
+      if (result.response !== 1) return { cancelled: true };
+      await budget('homeAction', args);
+      // The client revalidates the home and the rooms concerned.
+      return { applied: true, ...(await client.homeAction(home, generation, kind)) };
     }
     throw new ProtocolError('INVALID_ACTION');
   } finally { busy = false; quota.end(); }
