@@ -99,7 +99,7 @@ Les réponses des fixtures sont synthétiques. Les attentes sortantes sont trans
 
 Voir **[docs/protocol.md](docs/protocol.md)** : authentification, endpoints, en-têtes, payloads, différences classique/X, erreurs, décisions d’implémentation et limites des preuves.
 
-Les extraits ciblés et leurs empreintes sont conservés dans **[docs/evidence/source-excerpts.json](docs/evidence/source-excerpts.json)**. Pour les régénérer depuis le même XAPK, sans l’exécuter :
+Les extraits du code de l’application officielle ne sont pas versionnés ; seules leurs empreintes le sont, dans `test/fixtures/contracts.json` (`provenance`). Pour les régénérer en local depuis le même XAPK, sans l’exécuter (fichier `docs/evidence/source-excerpts.json`, ignoré par git, puis vérifié par les tests) :
 
 ```bash
 python3 scripts/extract-evidence.py '/chemin/tado°_10.12.0_APKPure.xapk'

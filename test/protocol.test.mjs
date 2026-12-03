@@ -7,7 +7,9 @@ import { TadoClient, heatingPayload, parseDayReport, reportDate } from '../src/c
 import { ProtocolError, Transport } from '../src/transport.mjs';
 
 const contract = JSON.parse(await readFile(new URL('./fixtures/contracts.json', import.meta.url)));
-const evidence = JSON.parse(await readFile(new URL('../docs/evidence/source-excerpts.json', import.meta.url)));
+// Present only when regenerated locally: the excerpts of the official application are never committed.
+const evidence = await readFile(new URL('../docs/evidence/source-excerpts.json', import.meta.url))
+  .then(data => JSON.parse(data), () => null);
 const jwt = homes => 'synthetic.' + Buffer.from(JSON.stringify({ tado_homes: homes.map(id => ({ id })) })).toString('base64url') + '.not-a-signature';
 const token = (access = jwt([42]), extra = {}) => ({
   access_token: access, refresh_token: 'synthetic-refresh-only', token_type: 'Bearer', expires_in: 3600, ...extra,
@@ -54,12 +56,26 @@ async function ready(generation) {
   return { ...f, rooms };
 }
 
-test('golden contracts retain an independently extracted static source reference', () => {
-  assert.equal(evidence.package, 'com.tado');
-  assert.equal(evidence.version, '10.12.0');
-  assert.equal(evidence.xapkSha256, '9356bb7415f459a147797bd5a800d38d71773a4dbccaa09b9474ca466e80f292');
-  assert.equal(evidence.sources.main.sha256, 'ac23bb20e4404b6fc8166812fbfea5647cfbf7ff43cb26ee4b0e13facdefe879');
-  assert.equal(evidence.sources.config.sha256, 'fd933b1710f43f1b83d460a867cc4dc951a949f87e78182ed881b80134d679c4');
+// The source reference: fingerprints of the analysed tado° release, kept with the contracts.
+const PROVENANCE = { package: 'com.tado', version: '10.12.0',
+  xapkSha256: '9356bb7415f459a147797bd5a800d38d71773a4dbccaa09b9474ca466e80f292',
+  main: 'ac23bb20e4404b6fc8166812fbfea5647cfbf7ff43cb26ee4b0e13facdefe879',
+  config: 'fd933b1710f43f1b83d460a867cc4dc951a949f87e78182ed881b80134d679c4' };
+test('golden contracts name the exact tado° release they were transcribed from', () => {
+  const p = contract.provenance;
+  assert.deepEqual([p.package, p.version, p.xapkSha256, p.sources.main.sha256, p.sources.config.sha256],
+    [PROVENANCE.package, PROVENANCE.version, PROVENANCE.xapkSha256, PROVENANCE.main, PROVENANCE.config]);
+  assert.ok(p.excerpts.length > 0);
+});
+
+/* The excerpts of the official application are not in the repository. Regenerated locally from the same XAPK
+   (scripts/extract-evidence.py), they are checked against the contracts; otherwise this test is skipped. */
+test('locally extracted excerpts match the contracts', { skip: !evidence && 'no local docs/evidence/source-excerpts.json' }, () => {
+  assert.equal(evidence.package, PROVENANCE.package);
+  assert.equal(evidence.version, PROVENANCE.version);
+  assert.equal(evidence.xapkSha256, PROVENANCE.xapkSha256);
+  assert.equal(evidence.sources.main.sha256, PROVENANCE.main);
+  assert.equal(evidence.sources.config.sha256, PROVENANCE.config);
   for (const key of contract.provenance.excerpts) assert.ok(evidence.excerpts[key]?.text);
   assert.ok(evidence.excerpts.pkce.text.includes('scope=`home.user offline_access`'));
   assert.ok(evidence.excerpts.classic.text.includes('/zones/${t}/overlay'));
