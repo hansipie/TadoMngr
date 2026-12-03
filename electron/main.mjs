@@ -355,6 +355,8 @@ async function login() {
 /* Budget check before an operation that reaches the API. Throws when the quota cannot cover it.
    A read that would eat into the share reserved for heating commands needs an explicit yes. */
 const KIND = { homes: 'connexion', snapshot: 'pieces', history: 'historique', command: 'commandes', homeAction: 'commandes', copy: 'autres' };
+// The home (and room) a confirmation is about, by name: « Maison : Chez nous · pièce : Salon ».
+const where = ({ home, room }) => `Maison : ${home}` + (room ? ` · pièce : ${room}` : '');
 // What the confirmation of a home-wide action says.
 const HOME_ACTION_TEXT = {
   away: ['Passer la maison en mode absent ?', 'Toutes les pièces suivent leur réglage « absent » jusqu’à votre retour (bouton « Retour à la maison »).'],
@@ -563,7 +565,7 @@ async function dispatch(action, args) {
         message: command.action === 'resume' ? 'Reprendre le programme automatique ?'
           : command.power === 'OFF' ? 'Éteindre le chauffage de cette pièce ?'
           : 'Appliquer la consigne de ' + command.temperature + ' °C ?',
-        detail: 'Maison ' + home + ' · pièce ' + room + '. Cette action modifie votre installation.',
+        detail: where(client.names(home, generation, room)) + '. Cette action modifie votre installation.',
       });
       if (result.response !== 1) return { cancelled: true };
       await budget('command', args);
@@ -580,7 +582,7 @@ async function dispatch(action, args) {
       const result = await dialog.showMessageBox(mainWindow, {
         type: 'question', buttons: ['Annuler', 'Confirmer'], defaultId: 0, cancelId: 0,
         title: 'Commande sur toute la maison', message,
-        detail: detail + ' Maison ' + home + '. Cette action modifie votre installation.',
+        detail: detail + ' ' + where(client.names(home, generation)) + '. Cette action modifie votre installation.',
       });
       if (result.response !== 1) return { cancelled: true };
       await budget('homeAction', args);
@@ -706,7 +708,8 @@ async function localDispatch(action, args) {
       message: command.action === 'resume' ? resume
         : command.power === 'OFF' ? 'Éteindre le chauffage de cette pièce ?'
         : 'Appliquer la consigne de ' + command.temperature + ' °C ?',
-      detail: 'Maison ' + home + ' · pièce ' + room + '. Envoyée au bridge par HomeKit, sur le réseau local. '
+      detail: where({ home: local.homeName(home), room: local.roomName(home, room) || `Pièce ${room}` })
+        + '. Envoyée au bridge par HomeKit, sur le réseau local. '
         + 'Sa durée suit le réglage de la pièce dans tado° : le choix de durée de Tado° Manager ne s’applique pas ici.',
     });
     if (result.response !== 1) return { cancelled: true };
