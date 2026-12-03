@@ -73,6 +73,8 @@ function lock() {
   document.querySelectorAll('button, select, input').forEach(el => {
     el.disabled = el.dataset.free === 'true' ? false : busy || el.dataset.blocked === 'true';
   });
+  // The setpoint knobs are not form controls: they are turned off by aria-disabled.
+  document.querySelectorAll('.knob').forEach(knob => knob.setAttribute('aria-disabled', String(busy)));
 }
 function node(tag, text, className) {
   const el = document.createElement(tag);
@@ -137,9 +139,8 @@ function applyLive({ source, updatedAt, rooms: values }) {
     const card = $('rooms').querySelector(`article[data-room="${room.id}"]`);
     if (!card) continue;
     showState(card, room);
-    const input = card.querySelector('input[type="number"]');
-    // Never under a form being filled in: an open card keeps what the user entered.
-    if (input && !card.classList.contains('flipped') && Number.isFinite(room.target)) input.value = String(room.target);
+    // Never under a form being filled in: an open card keeps what the user set.
+    if (card.knob && !card.classList.contains('flipped') && Number.isFinite(room.target)) card.knob.value = room.target;
     if (before !== room.current) {
       card.classList.add('live-flash');
       setTimeout(() => card.classList.remove('live-flash'), 1500);
@@ -287,6 +288,99 @@ function acknowledged(room, action, power, celsius) {
   return true;
 }
 
+/* Setpoint knob (potentiometer): a 270° dial, from the room's minimum (bottom left) to its maximum (bottom right).
+   Turned by dragging around it or with the wheel, in 0.5 °C notches; the arrow keys move by the room's own step, Page Up /
+   Page Down by 1 °C, Home / End to the bounds, Enter validates the form. The arc takes the colour of the setpoint, as
+   the cards do for the temperature. Exposed as a slider to assistive technologies. */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const KNOB_SWEEP = 270, KNOB_NOTCH = 0.5;
+function svgNode(tag, attributes) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, String(value));
+  return el;
+}
+// Point of the dial at an angle in degrees, 0 at the top, clockwise.
+const dialPoint = (angle, r) => [60 + r * Math.sin(angle * Math.PI / 180), 60 - r * Math.cos(angle * Math.PI / 180)];
+function arcPath(r) {
+  const [x0, y0] = dialPoint(-KNOB_SWEEP / 2, r), [x1, y1] = dialPoint(KNOB_SWEEP / 2, r);
+  return `M ${x0} ${y0} A ${r} ${r} 0 1 1 ${x1} ${y1}`;
+}
+function createKnob({ min, max, step, value, label, onEnter }) {
+  const decimals = Math.max(0, (String(step).split('.')[1] ?? '').length);
+  const clamp = v => Math.min(max, Math.max(min, v));
+  const snap = (v, by) => clamp(Number((Math.round((v - min) / by) * by + min).toFixed(decimals)));
+  const knob = node('div', undefined, 'knob');
+  knob.tabIndex = 0;
+  knob.setAttribute('role', 'slider');
+  knob.setAttribute('aria-label', label);
+  knob.setAttribute('aria-valuemin', String(min)); knob.setAttribute('aria-valuemax', String(max));
+  const svg = svgNode('svg', { viewBox: '0 0 120 120', 'aria-hidden': 'true' });
+  svg.append(svgNode('path', { d: arcPath(50), class: 'knob-track', pathLength: 100 }));
+  const fill = svgNode('path', { d: arcPath(50), class: 'knob-fill', pathLength: 100 });
+  const body = svgNode('circle', { cx: 60, cy: 60, r: 36, class: 'knob-body' });
+  const pointer = svgNode('g', { class: 'knob-pointer' });
+  pointer.append(svgNode('circle', { cx: 60, cy: 31, r: 3.6 }));
+  svg.append(fill, body, pointer);
+  const reading = node('span', undefined, 'knob-reading');
+  const number = node('span', '', 'knob-number');
+  reading.append(number, node('span', '°C', 'knob-unit'));
+  const bounds = node('span', undefined, 'knob-bounds');
+  bounds.append(node('span', numeric(min)), node('span', numeric(max)));
+  knob.append(svg, reading, bounds);
+
+  let current = clamp(value);
+  const show = () => {
+    const ratio = (current - min) / (max - min);
+    fill.setAttribute('stroke-dasharray', `${ratio * 100} 100`);
+    const tone = toneOf(current);
+    if (tone) knob.style.setProperty('--knob-tone', `rgb(${tone})`);
+    pointer.setAttribute('transform', `rotate(${-KNOB_SWEEP / 2 + ratio * KNOB_SWEEP} 60 60)`);
+    number.textContent = numeric(current);
+    knob.setAttribute('aria-valuenow', String(current));
+    knob.setAttribute('aria-valuetext', numeric(current) + ' °C');
+  };
+  const set = v => { current = clamp(v); show(); };
+  const disabled = () => knob.getAttribute('aria-disabled') === 'true';
+
+  // Dragging: the value follows the angle of the pointer around the centre; the gap at the bottom clamps to the nearer end.
+  const fromPointer = event => {
+    const box = svg.getBoundingClientRect();
+    const dx = event.clientX - (box.left + box.width / 2), dy = event.clientY - (box.top + box.height / 2);
+    let angle = Math.atan2(dx, -dy) * 180 / Math.PI;
+    if (Math.abs(angle) > KNOB_SWEEP / 2) angle = Math.sign(angle) * KNOB_SWEEP / 2;
+    set(snap(min + (angle + KNOB_SWEEP / 2) / KNOB_SWEEP * (max - min), KNOB_NOTCH));
+  };
+  knob.addEventListener('pointerdown', event => {
+    if (disabled() || event.button !== 0) return;
+    event.preventDefault();
+    knob.focus({ preventScroll: true });
+    knob.setPointerCapture(event.pointerId);
+    knob.classList.add('turning');
+    fromPointer(event);
+  });
+  knob.addEventListener('pointermove', event => { if (knob.hasPointerCapture(event.pointerId)) fromPointer(event); });
+  const release = event => { if (knob.hasPointerCapture(event.pointerId)) knob.releasePointerCapture(event.pointerId); knob.classList.remove('turning'); };
+  knob.addEventListener('pointerup', release);
+  knob.addEventListener('pointercancel', release);
+  knob.addEventListener('wheel', event => {
+    if (disabled()) return;
+    event.preventDefault();
+    set(snap(current + (event.deltaY < 0 ? KNOB_NOTCH : -KNOB_NOTCH), KNOB_NOTCH));
+  }, { passive: false });
+  knob.addEventListener('keydown', event => {
+    if (disabled()) return;
+    const moves = { ArrowUp: step, ArrowRight: step, ArrowDown: -step, ArrowLeft: -step, PageUp: 1, PageDown: -1 };
+    if (event.key in moves) set(snap(current + moves[event.key], step));
+    else if (event.key === 'Home') set(min);
+    else if (event.key === 'End') set(max);
+    else if (event.key === 'Enter') onEnter?.();
+    else return;
+    event.preventDefault();
+  });
+  show();
+  return { element: knob, get value() { return current; }, set value(v) { set(v); } };
+}
+
 /* Room cards. The front only shows the room's state; a click (or Enter / Space) on a controllable card flips it, and
    the back holds the controls. The card turns back only when the form is validated (a command sent) or cancelled
    (Annuler, Échap). One card is open at a time; the hidden face is inert, so it can be neither focused nor clicked. */
@@ -296,7 +390,7 @@ function flipCard(card, open) {
   const front = card.querySelector('.front'), back = card.querySelector('.back');
   front.inert = open; back.inert = !open;
   front.setAttribute('aria-expanded', String(open));
-  if (open) back.querySelector('input, select, button:not(:disabled)')?.focus({ preventScroll: true });
+  if (open) back.querySelector('.knob, select, button:not(:disabled)')?.focus({ preventScroll: true });
   else front.focus({ preventScroll: true });
 }
 function renderRooms() {
@@ -332,13 +426,13 @@ function renderRooms() {
     const back = node('form', undefined, 'face back');
     back.noValidate = true;
     back.inert = true;
-    const input = node('input');
-    input.type = 'number'; input.required = true;
-    input.min = String(room.scale.min); input.max = String(room.scale.max); input.step = String(room.scale.step);
     // The room object follows the live values: the form always starts from the current setpoint.
-    const current = () => String(Number.isFinite(room.target) ? room.target : room.scale.min);
-    input.value = current();
-    const label = node('label', 'Consigne (°C)'); label.append(input);
+    const current = () => (Number.isFinite(room.target) ? room.target : room.scale.min);
+    const knob = createKnob({ ...room.scale, value: current(), label: `Consigne de ${room.name || 'la pièce'}`,
+      onEnter: () => back.requestSubmit() });
+    card.knob = knob;
+    const label = node('div', undefined, 'setpoint');
+    label.append(node('span', 'Consigne', 'setpoint-title'), knob.element);
     const mode = node('select');
     for (const [value, text] of [['NEXT_TIME_BLOCK', 'Prochain créneau'], ['TIMER', 'Pendant 1 heure'], ['MANUAL', 'Jusqu’à annulation']]) {
       const option = node('option', text); option.value = value; mode.append(option);
@@ -352,26 +446,25 @@ function renderRooms() {
     else if (room.resume) actions.push([room.program ? 'Programme' : 'Automatique', 'resume', null]);
     // Validating: the command is sent, and only once it is acknowledged does the card turn back.
     const send = (action, power) => run(async () => {
-      if (power === 'ON' && !input.reportValidity()) return;
       const result = await call('command', activeHome.id, activeHome.generation, room.id,
-        { action, power, temperature: input.valueAsNumber, mode: mode.value, seconds: 3600 });
+        { action, power, temperature: knob.value, mode: mode.value, seconds: 3600 });
       if (result.cancelled) { say('Commande annulée.'); return; }
       say('Commande envoyée. Actualisez pour vérifier son application.');
       // Deliberately separate command acknowledgement from a potentially failing read: no new reading here (quota),
       // the card shows what the acknowledged command changed.
-      if (acknowledged(room, action, power, input.valueAsNumber)) showState(card, room);
+      if (acknowledged(room, action, power, knob.value)) showState(card, room);
       flipCard(card, false);
     });
     for (const [title, action, power] of actions) {
       const button = node('button', title, title === 'Appliquer' ? 'primary' : undefined);
-      // Appliquer is the form's submit (Enter in the setpoint field); the others send their own command.
+      // Appliquer is the form's submit (Enter on the knob); the others send their own command.
       button.type = title === 'Appliquer' ? 'submit' : 'button';
       if (button.type === 'button') button.addEventListener('click', () => send(action, power));
       buttons.append(button);
     }
     back.addEventListener('submit', event => { event.preventDefault(); send('set', 'ON'); });
     // Cancelling: nothing is sent, the form gets back the room's values.
-    const cancel = () => { input.value = current(); mode.selectedIndex = 0; flipCard(card, false); };
+    const cancel = () => { knob.value = current(); mode.selectedIndex = 0; flipCard(card, false); };
     const close = node('button', 'Annuler', 'cancel');
     close.type = 'button';
     close.dataset.free = 'true';
