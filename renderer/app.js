@@ -746,6 +746,21 @@ function deviceRow(device, room) {
     if (device.firmware) tag('Firmware ' + device.firmware, 'muted');
   }
   row.append(head, ref, tags);
+  // Blink: makes the device show itself (LED or screen), to find it in the room. Cloud only, when tado° allows it.
+  if (!room.local && device.identify) {
+    const blink = node('button', undefined, 'device-blink');
+    blink.type = 'button';
+    blink.append(homeIcon(['M12 3v2', 'M12 19v2', 'M4.2 4.2l1.4 1.4', 'M18.4 18.4l1.4 1.4', 'M3 12h2', 'M19 12h2', 'M4.2 19.8l1.4-1.4', 'M18.4 5.6l1.4-1.4', 'M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8']),
+      node('span', 'Faire clignoter'));
+    blink.title = `Faire clignoter ${deviceType(device.type).toLowerCase()} ${device.serial} pour le repérer`;
+    blink.addEventListener('click', () => run(async () => {
+      await call('identify', activeHome.id, activeHome.generation, device.serial);
+      say(`${deviceType(device.type)} ${device.serial} (${room.name || 'pièce ' + room.id}) clignote quelques secondes.`);
+      blink.classList.add('blinking');
+      setTimeout(() => blink.classList.remove('blinking'), 6000);
+    }));
+    ref.append(blink);
+  }
   return row;
 }
 function renderDevices() {
