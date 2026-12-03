@@ -292,3 +292,41 @@ button.link { border-color: transparent; background: transparent; color: #4d6163
 #about .brand { margin: 0 0 6px; }
 #about p { margin: 6px 0; }
 #about form { margin-top: 16px; }
+
+/* Programme button split: three quarters resume the programme, the last quarter opens the read-only viewer. Two equal
+   columns (padding would otherwise widen Appliquer), then an exact 3:1 split, without padding. */
+.room .buttons:has(.split) { display: grid; grid-template-columns: 1fr 1fr; }
+.room .buttons .split { display: grid; grid-template-columns: 3fr 1fr; min-width: 0; }
+.room .buttons .split > button { padding-left: 0; padding-right: 0; min-width: 0; }
+.room .buttons .split > button { border-radius: 0; }
+.room .buttons .split > button:first-child { border-top-left-radius: 8px; border-bottom-left-radius: 8px; }
+.room .buttons .split > .split-view { display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  border-left: 0; border-top-right-radius: 8px; border-bottom-right-radius: 8px; }
+.split-view .home-icon { width: 18px; height: 18px; }
+
+/* Read-only programme viewer. */
+#schedule { border: 1px solid #e0e8e8; border-radius: 14px; padding: 22px 26px; width: min(560px, 92vw); max-height: 86vh;
+  color: #233739; }
+#schedule::backdrop { background: rgba(35, 55, 57, .35); }
+#schedule h2 { margin: 0 0 2px; font-size: 19px; }
+#schedule-meta { margin: 0 0 14px; }
+#schedule-days { display: grid; gap: 14px; }
+.sched-day { border: 1px solid #e3eaea; border-radius: 10px; padding: 10px 12px; }
+.sched-day.today { border-color: #0a7b6c; }
+.sched-day h3 { margin: 0 0 8px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.sched-today { font-size: 11px; font-weight: 600; color: #0a7b6c; background: #e3f3ef; border-radius: 999px; padding: 1px 8px; }
+.sched-band { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: #eef2f2; }
+.sched-seg { flex: var(--grow) 0 0; background: var(--seg-tone, #8fb8b2); border-right: 1px solid #fff; }
+.sched-seg:last-child { border-right: 0; }
+.sched-seg.off { background: repeating-linear-gradient(45deg, #d7dede 0 4px, #eef2f2 4px 8px); }
+.sched-seg.now { box-shadow: inset 0 0 0 2px #233739; }
+.sched-scale { display: flex; justify-content: space-between; font-size: 10px; color: #7a8b8c; margin: 3px 0 6px; }
+.sched-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 13px; }
+.sched-list li { display: flex; align-items: center; gap: 8px; padding: 2px 4px; border-radius: 6px; }
+.sched-list li.now { background: #f1f6f5; }
+.sched-swatch { width: 10px; height: 10px; border-radius: 3px; background: var(--seg-tone, #8fb8b2); flex: none; }
+.sched-swatch.off { background: #c9d2d2; }
+.sched-time { font-variant-numeric: tabular-nums; color: #4b5d5e; min-width: 104px; }
+.sched-now { margin-left: auto; font-size: 11px; font-weight: 600; color: #0a7b6c; }
+#schedule-note { margin: 14px 0 0; }
+#schedule form { margin-top: 14px; text-align: right; }

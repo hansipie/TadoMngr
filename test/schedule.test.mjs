@@ -87,6 +87,42 @@ test('programme copy reads timetable, all blocks and default duration per heatin
   await rejectsCode(client.scheduleCopy(42), 'RATE_LIMITED');
 });
 
+test('the programme viewer reads one heating room in two requests, then serves it from memory a few minutes', async () => {
+  const urls = [], responses = [];
+  const transport = new Transport({ fetchImpl: async url => { urls.push(url); return responses.shift(); } });
+  const auth = new Auth(transport);
+  auth.access = async () => 'token'; auth.homeIds = async () => [42];
+  const client = new TadoClient(auth, transport);
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+  responses.push(json({ id: 42, name: 'Maison', dateTimeZone: 'Europe/Paris' }));
+  await client.homes();
+  await rejectsCode(client.roomSchedule(42, 'CLASSIC', 1), 'SNAPSHOT_REQUIRED');
+  responses.push(json([{ id: 1, name: 'Salon', type: 'HEATING' }, { id: 0, name: 'Eau', type: 'HOT_WATER' }]));
+  responses.push(json({ zoneStates: { 0: {}, 1: {} } }));
+  responses.push(json({ type: 'HEATING', temperatures: { celsius: { min: 5, max: 25, step: 0.1 } } }),
+    json({ type: 'HOT_WATER', canSetTemperature: false }));
+  await client.snapshot(42, 'CLASSIC');
+  assert.deepEqual(client.cost('schedule', [42, 'CLASSIC', 1], new Date(1000)), { requests: 2, atLeast: false });
+  urls.length = 0;
+  responses.push(json({ id: 1, type: 'THREE_DAY' }), json(threeDay));
+  const schedule = await client.roomSchedule(42, 'CLASSIC', 1, 1000);
+  assert.deepEqual(urls.map(u => u.replace('https://my.tado.com/api/v2', '')), [
+    '/homes/42/zones/1/schedule/activeTimetable', '/homes/42/zones/1/schedule/timetables/1/blocks']);
+  assert.equal(schedule.timetable, 1);
+  assert.equal(schedule.source, 'cloud');
+  assert.equal(schedule.timeZone, 'Europe/Paris');
+  assert.deepEqual([...new Set(schedule.blocks.map(b => b.dayType))], ['MONDAY_TO_FRIDAY', 'SATURDAY', 'SUNDAY']);
+  // Reopened within five minutes: no request, and the quota estimate says so.
+  assert.deepEqual(client.cost('schedule', [42, 'CLASSIC', 1], new Date(61000)), { requests: 0, atLeast: false });
+  assert.equal(await client.roomSchedule(42, 'CLASSIC', 1, 61000), schedule);
+  assert.equal(urls.length, 2);
+  // Read-only and bounded: only heating rooms of an allowed classic home.
+  await rejectsCode(client.roomSchedule(42, 'CLASSIC', 0), 'INVALID_RESOURCE');
+  await rejectsCode(client.roomSchedule(42, 'CLASSIC', 9), 'SNAPSHOT_REQUIRED');
+  await rejectsCode(client.roomSchedule(43, 'CLASSIC', 1), 'HOME_NOT_ALLOWED');
+  assert.equal(urls.length, 2);
+});
+
 const cipher = { available: () => true, encrypt: t => Buffer.from(t), decrypt: d => d.toString() };
 const full = short => `${short.padStart(8, '0')}-0000-1000-8000-0026BB765291`;
 function thermostat(aid, serial, valid = [0, 1]) {

@@ -60,6 +60,7 @@ export function heatingPayload(generation, { power, temperature, mode, seconds }
 // Home-wide actions; a boost lasts as long as tado° X's own (30 min).
 export const HOME_ACTIONS = Object.freeze(['away', 'home', 'off', 'resume', 'boost']);
 export const BOOST_SECONDS = 1800;
+const SCHEDULE_KEEP_MS = 5 * 60000;
 
 const HISTORY_DAYS = 366;
 const pad = n => String(n).padStart(2, '0');
@@ -152,6 +153,8 @@ const CAPABLE = ['HEATING', 'HOT_WATER', 'AIR_CONDITIONING'];
 export class TadoClient {
   #rooms = new Map();
   #reports = new Map();
+  // Room programmes read for the viewer, kept a few minutes: reopening the viewer costs no request.
+  #schedules = new Map();
   #generations = new Map();
   #capabilities = new Map();
   #homeNames = new Map();
@@ -166,7 +169,7 @@ export class TadoClient {
     });
   }
   clear() {
-    this.#rooms.clear(); this.#reports.clear(); this.#generations.clear(); this.#capabilities.clear();
+    this.#rooms.clear(); this.#reports.clear(); this.#generations.clear(); this.#capabilities.clear(); this.#schedules.clear();
     this.#homeNames.clear(); this.#zoneMaps.clear(); this.#timeZones.clear();
     this.community.clear();
   }
@@ -176,6 +179,10 @@ export class TadoClient {
   cost(action, args = [], now = new Date()) {
     const [homeId, generation] = args;
     if (['command', 'homeAction', 'identify'].includes(action)) return { requests: 1, atLeast: false };
+    if (action === 'schedule') {
+      const kept = this.#schedules.get(`${homeId}:${args[2]}`);
+      return { requests: kept && now.getTime() - kept.readAt < SCHEDULE_KEEP_MS ? 0 : 2, atLeast: false };
+    }
     if (action === 'homes') return { requests: 1, atLeast: true };
     const rooms = this.#rooms.get(`${homeId}:${generation}`);
     if (action === 'snapshot') {
@@ -438,6 +445,28 @@ export class TadoClient {
     if (!device.identify) throw new ProtocolError('UNSUPPORTED_DEVICE_ACTION');
     await this.#request(API.classic, `/devices/${serial}/identify`, { method: 'POST' });
     return { identified: true };
+  }
+
+  /* The heating programme of a room, for the read-only viewer: its active timetable and the blocks of each day type
+     (two requests, classic homes only), validated like the copy for the local mode. Kept SCHEDULE_KEEP_MS. */
+  async roomSchedule(homeId, generation, roomId, now = Date.now()) {
+    const home = await this.#home(homeId, generation);
+    if (generation !== 'CLASSIC') throw new ProtocolError('CLASSIC_ONLY');
+    id(roomId, true);
+    const room = this.#rooms.get(`${homeId}:${generation}`)?.find(r => r.id === roomId);
+    if (!room) throw new ProtocolError('SNAPSHOT_REQUIRED');
+    if (room.type !== 'HEATING') throw new ProtocolError('INVALID_RESOURCE');
+    const key = `${homeId}:${roomId}`;
+    const kept = this.#schedules.get(key);
+    if (kept && now - kept.readAt < SCHEDULE_KEEP_MS) return kept;
+    const zone = `${home}/zones/${roomId}`;
+    const timetable = await this.#request(API.classic, `${zone}/schedule/activeTimetable`);
+    if (!Number.isInteger(timetable?.id)) throw new ProtocolError('INVALID_SCHEDULE');
+    const blocks = await this.#request(API.classic, `${zone}/schedule/timetables/${timetable.id}/blocks`);
+    const { timetable: type, blocks: list } = zoneSchedule({ timetable, blocks });
+    const result = { timetable: type, blocks: list, source: 'cloud', readAt: now, timeZone: this.#timeZones.get(homeId) ?? null };
+    this.#schedules.set(key, result);
+    return result;
   }
 
   async command(homeId, generation, roomId, command) {
