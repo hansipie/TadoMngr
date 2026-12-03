@@ -131,10 +131,14 @@ function applyLive({ source, updatedAt, rooms: values }) {
       if (!(key in patch)) continue;
       if (room.local || (patch[key] !== null && !['online', 'homekitMode', 'lowBattery'].includes(key))) room[key] = patch[key];
     }
+    // In cloud mode the bridge says only whether the room heats: a power read earlier from tado° must not contradict it.
+    if (!room.local && patch.heating === false) room.heatingPower = 0;
+    if (!room.local && patch.heating === true && !(room.heatingPower > 0)) room.heatingPower = null;
     const card = $('rooms').querySelector(`article[data-room="${room.id}"]`);
     if (!card) continue;
     card.querySelector('.temperature').textContent = numeric(room.current) + ' °C';
     card.querySelector('.details').textContent = detailsText(room);
+    card.querySelector('.heat')?.replaceWith(heatIcon(room));
     if (room.local) card.querySelector('.badge').textContent = badgeText(room);
     const input = card.querySelector('input[type="number"]');
     // Never under a form being filled in: an open card keeps what the user entered.
@@ -199,6 +203,38 @@ const badgeText = room => (!room.online ? 'Hors ligne' : room.local ? HOMEKIT_MO
   : room.manual ? 'Commande manuelle' : 'Programme automatique');
 const detailsText = room => 'Humidité ' + numeric(room.humidity) + ' % · Consigne '
   + (room.power === 'OFF' ? 'OFF' : numeric(room.target) + ' °C') + (room.heating ? ' · Chauffe en cours' : '');
+/* Heating intensity in three states. In the cloud, from the power tado° asks of the room's valves; over HomeKit,
+   which gives no power, only whether the room heats. 0: no heating, 1: moderate (up to 50 %), 2: strong (above 50 %).
+   null: unknown, no icon. */
+function heatLevel(room) {
+  if (room.power === 'OFF') return 0;
+  if (Number.isFinite(room.heatingPower)) return room.heatingPower === 0 ? 0 : room.heatingPower <= 50 ? 1 : 2;
+  return room.heating === true ? 1 : room.heating === false ? 0 : null;
+}
+const HEAT_TITLES = ['Pas de chauffe', 'Chauffe modérée', 'Chauffe forte'];
+const FLAME = 'M12 2.5c.4 3.2 2.6 4.9 4.3 7.1A7.1 7.1 0 1 1 5.3 11c.8-1.6 2.2-2.6 2.5-4.6 1.5 1.1 2.3 2.6 2.4 4.2C11.8 8.6 12.5 5.6 12 2.5z';
+const CORE = 'M12 12.6c1.3 1.4 2.6 2.6 2.6 4.4a2.6 2.6 0 0 1-5.2 0c0-1.3.7-2.1 1.5-2.8.3.6.7 1 1.1 1.1-.2-.9-.3-1.7 0-2.7z';
+function heatIcon(room) {
+  const level = heatLevel(room);
+  const wrap = node('span', undefined, 'heat');
+  if (level === null) { wrap.hidden = true; return wrap; }
+  wrap.dataset.level = String(level);
+  const title = HEAT_TITLES[level] + (Number.isFinite(room.heatingPower) && room.power !== 'OFF' ? ` (${room.heatingPower} %)`
+    : level === 1 && room.local ? ' (intensité non fournie en HomeKit)' : '');
+  wrap.title = title;
+  wrap.setAttribute('role', 'img');
+  wrap.setAttribute('aria-label', title);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+  for (const [d, className] of level === 2 ? [[FLAME, 'flame'], [CORE, 'core']] : [[FLAME, 'flame']]) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d); path.setAttribute('class', className);
+    svg.append(path);
+  }
+  wrap.append(svg);
+  return wrap;
+}
+
 /* Room cards. The front only shows the room's state; a click (or Enter / Space) on a controllable card flips it, and
    the back holds the controls. The card turns back only when the form is validated (a command sent) or cancelled
    (Annuler, Échap). One card is open at a time; the hidden face is inert, so it can be neither focused nor clicked. */
@@ -218,7 +254,7 @@ function renderRooms() {
     card.dataset.room = String(room.id);
     const inner = node('div', undefined, 'flip');
     const front = node('div', undefined, 'face front');
-    front.append(node('h2', room.name || 'Pièce ' + room.id), node('span', badgeText(room), 'badge'),
+    front.append(heatIcon(room), node('h2', room.name || 'Pièce ' + room.id), node('span', badgeText(room), 'badge'),
       node('p', numeric(room.current) + ' °C', 'temperature'), node('p', detailsText(room), 'details'));
     if (room.local && room.lowBattery) front.append(node('p', 'Pile faible.', 'battery'));
     if (room.local) {
