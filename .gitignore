@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.analysis/
+*.log
+.env
+.ruff_cache/

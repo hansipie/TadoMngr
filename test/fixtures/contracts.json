@@ -1,0 +1,38 @@
+{
+  "provenance": {
+    "source": "docs/evidence/source-excerpts.json",
+    "basis": "Static outbound request contracts, manually transcribed independently from client code; responses below are synthetic, not captured server traffic.",
+    "excerpts": ["pkce", "homes", "api-base", "classic", "line-x", "celsius", "generation", "headers"]
+  },
+  "oauth": {
+    "authorize": "https://login.tado.com/oauth2/authorize",
+    "token": "https://login.tado.com/oauth2/token",
+    "clientId": "af44f89e-ae86-4ebe-905f-6bf759cf6473",
+    "redirect": "https://app.tado.com/fr/auth/authorize",
+    "scope": "home.user offline_access"
+  },
+  "classic": {
+    "home": "https://my.tado.com/api/v2/homes/42",
+    "zones": "https://my.tado.com/api/v2/homes/42/zones",
+    "states": "https://my.tado.com/api/v2/homes/42/zoneStates",
+    "capabilities": "https://my.tado.com/api/v2/homes/42/zones/7/capabilities",
+    "overlay": "https://my.tado.com/api/v2/homes/42/zones/7/overlay",
+    "zonesResponse": [{"id": 7, "name": "Salon de test", "type": "HEATING"}],
+    "statesResponse": {"zoneStates": {"7": {"link": {"state": "ONLINE"}, "setting": {"type": "HEATING", "power": "ON", "temperature": {"celsius": 20}}, "sensorDataPoints": {"insideTemperature": {"celsius": 19.5}, "humidity": {"percentage": 48}}, "overlay": null}}},
+    "capabilitiesResponse": {"type": "HEATING", "temperatures": {"celsius": {"min": 5, "max": 25, "step": 0.1}}},
+    "heatingTimer": {"setting": {"type": "HEATING", "power": "ON", "temperature": {"celsius": 21.5}}, "termination": {"typeSkillBasedApp": "TIMER", "durationInSeconds": 3600}},
+    "heatingManual": {"setting": {"type": "HEATING", "power": "ON", "temperature": {"celsius": 21.5}}, "termination": {"typeSkillBasedApp": "MANUAL"}},
+    "heatingNext": {"setting": {"type": "HEATING", "power": "ON", "temperature": {"celsius": 21.5}}, "termination": {"typeSkillBasedApp": "NEXT_TIME_BLOCK"}},
+    "off": {"setting": {"type": "HEATING", "power": "OFF"}, "termination": {"typeSkillBasedApp": "MANUAL"}}
+  },
+  "lineX": {
+    "rooms": "https://hops.tado.com/homes/42/rooms",
+    "manualControl": "https://hops.tado.com/homes/42/rooms/7/manualControl",
+    "resumeSchedule": "https://hops.tado.com/homes/42/rooms/7/resumeSchedule",
+    "roomsResponse": [{"id": 7, "name": "Salon X de test", "connection": {"state": "CONNECTED"}, "setting": {"power": "ON", "temperature": {"value": 20, "precision": 0.1}}, "sensorDataPoints": {"insideTemperature": {"value": 19.5}, "humidity": {"percentage": 48}}}],
+    "heatingTimer": {"setting": {"power": "ON", "temperature": {"value": 21.5, "precision": 0.1}}, "termination": {"type": "TIMER", "durationInSeconds": 3600}},
+    "heatingManual": {"setting": {"power": "ON", "temperature": {"value": 21.5, "precision": 0.1}}, "termination": {"type": "MANUAL"}},
+    "heatingNext": {"setting": {"power": "ON", "temperature": {"value": 21.5, "precision": 0.1}}, "termination": {"type": "NEXT_TIME_BLOCK"}},
+    "off": {"setting": {"power": "OFF", "temperature": null}, "termination": {"type": "MANUAL"}}
+  }
+}

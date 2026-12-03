@@ -1,0 +1,28 @@
+{
+  "name": "tadomngr",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Client Electron indépendant du protocole tado° classique et X",
+  "type": "module",
+  "main": "electron/entry.mjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "test:protocol": "node --test test/protocol.test.mjs",
+    "test:coverage": "node --test --experimental-test-coverage",
+    "check": "node scripts/check.mjs",
+    "smoke": "electron scripts/smoke.mjs",
+    "pack": "electron-packager . Tado-Manager --out=dist --overwrite --ignore=\"^/(test|docs|scripts|dist)(/|$)\""
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.6.0",
+    "hap-nodejs": "0.14.3"
+  },
+  "dependencies": {
+    "hap-controller": "0.10.2"
+  }
+}

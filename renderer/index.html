@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>Tado° Manager</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+  <script src="history.js" defer></script>
+  <script src="quota.js" defer></script>
+</head>
+<body>
+  <header><div><span class="brand">Tado<span>°</span> Manager</span><p>Votre chauffage, sur votre bureau.</p></div>
+    <div class="actions"><button id="about-open" class="link" data-free="true" aria-haspopup="dialog">À propos</button><button id="login">Se connecter avec tado°</button><button id="logout" hidden title="Ferme la session tado° et efface la session gardée sur cet ordinateur">Se déconnecter</button></div>
+  </header>
+  <dialog id="about" aria-labelledby="about-title">
+    <p class="brand" id="about-title">Tado<span>°</span> Manager</p>
+    <p id="about-version">Version —</p>
+    <p class="hint">Pilotage du chauffage tado°, en ligne ou en local (HomeKit).</p>
+    <p>Crédit : <strong id="about-credit">ansicode</strong></p>
+    <form method="dialog"><button id="about-close" class="primary" data-free="true">Fermer</button></form>
+  </dialog>
+  <main>
+    <section class="intro"><h1>Un intérieur à la bonne température.</h1>
+      <p>Client indépendant · Chauffage classique et tado° X · Consignes en °C</p></section>
+    <div class="toolbar" id="toolbar" hidden>
+      <div class="tabs" role="tablist" aria-label="Vue">
+        <button id="tab-rooms" role="tab" aria-selected="true" aria-controls="rooms">Pièces</button>
+        <button id="tab-history" role="tab" aria-selected="false" aria-controls="history">Historique</button>
+      </div>
+      <button id="refresh">Actualiser</button><span class="hint" id="refresh-cost"></span>
+    </div>
+    <p id="outage-banner" hidden role="status" aria-live="polite"></p>
+    <section id="reconcile" hidden aria-labelledby="reconcile-title">
+      <h2 id="reconcile-title">Changements faits sans le cloud</h2>
+      <p class="hint" id="reconcile-intro"></p>
+      <ul id="reconcile-rooms"></ul>
+      <div class="reconcile-actions"><button id="reconcile-done">Laisser les autres pièces telles quelles et terminer</button></div>
+    </section>
+    <p id="message" role="status" aria-live="polite"></p>
+    <section id="welcome"><h2>Bienvenue chez vous</h2>
+      <p>Connectez-vous sur la page sécurisée de tado°. Tado° Manager ne reçoit jamais votre mot de passe.</p>
+      <fieldset id="login-method">
+        <legend>Mode de connexion</legend>
+        <label><input type="radio" name="method" value="device" checked>
+          <span><strong>Code d’appareil</strong> <span class="badge">recommandé</span><br>
+          La méthode que tado° met à disposition des applications tierces. Vous validez un code sur login.tado.com,
+          dans la fenêtre qui s’ouvre ou depuis n’importe quel navigateur (téléphone compris).</span></label>
+        <label><input type="radio" name="method" value="local">
+          <span><strong>Local (HomeKit)</strong> <span class="badge">sans internet</span><br>
+          Pilote directement votre bridge tado° V3+ sur le réseau local, sans compte ni quota. Tado° Manager devient
+          le seul contrôleur HomeKit du bridge. Historique enregistré par Tado° Manager ; programmes copiés depuis tado°.</span></label>
+        <label><input type="radio" name="method" value="web">
+          <span><strong>Connexion web</strong> <span class="badge warn">déconseillé</span><br>
+          Réutilise l’identifiant de l’application web officielle de tado°, qui n’est pas prévu pour les applications
+          tierces et peut cesser de fonctionner sans préavis.</span></label>
+        <label class="remember" id="remember-label"><input type="checkbox" id="remember" checked>
+          <span><strong>Rester connecté sur cet ordinateur</strong><br>
+          <span class="hint" id="remember-hint">Seul le jeton de session tado° est gardé, chiffré par le trousseau du système ;
+          jamais votre mot de passe, que Tado° Manager ne voit pas. « Se déconnecter » l’efface.</span></span></label>
+      </fieldset>
+      <div id="device-panel" hidden>
+        <p>Code à valider sur tado° :</p>
+        <p class="device-code" id="device-code"></p>
+        <p class="hint">Une fenêtre tado° s’est ouverte avec ce code. Vous pouvez aussi ouvrir
+          <strong id="device-url"></strong> dans n’importe quel navigateur et saisir le code.
+          <span id="device-expiry"></span></p>
+        <button id="device-cancel" data-free="true">Annuler la connexion</button>
+      </div>
+      <div id="local-panel-home"><div id="local-panel" hidden>
+        <p id="local-state" role="status"></p>
+        <div id="local-pair" hidden>
+          <button id="local-discover">Rechercher le bridge sur le réseau</button>
+          <label>Bridge <select id="local-bridges" aria-label="Bridge trouvé"></select></label>
+          <details id="local-manual"><summary>Saisir l’adresse à la main</summary>
+            <label>Adresse IP locale <input id="local-address" inputmode="decimal" autocomplete="off" placeholder="192.168.1.20"></label>
+            <label>Port <input id="local-port" type="number" min="1" max="65535" step="1"></label>
+          </details>
+          <label>Code d’appairage HomeKit <input id="local-pin" autocomplete="off" inputmode="numeric"
+            pattern="\d{3}-?\d{2}-?\d{3}" placeholder="123-45-678"></label>
+          <button id="local-do-pair" class="primary">Appairer</button>
+          <p class="hint">Le code figure sous le bridge. Retirez d’abord le bridge d’Apple Maison ou de Home Assistant
+            (HomeKit) : un seul contrôleur est accepté.
+            <span id="local-names-hint">Connectez-vous une fois à tado° ensuite pour récupérer le nom des pièces ;
+            sans cela, chaque thermostat apparaît sous son nom HomeKit.</span></p>
+        </div>
+        <div id="local-ready" hidden>
+          <button id="local-start" class="primary">Utiliser le mode local</button>
+          <button id="local-forget">Oublier ce bridge</button>
+        </div>
+        <button id="local-close" data-free="true">Retour</button>
+      </div></div>
+      <p>Sans « Rester connecté », les jetons restent en mémoire et sont oubliés à la fermeture. Aucune commande n’est envoyée sans confirmation.</p></section>
+    <section id="rooms" aria-label="Pièces"></section>
+    <section id="history" aria-label="Historique des sondes" hidden>
+      <div class="history-bar">
+        <button id="day-prev" aria-label="Jour précédent">‹</button>
+        <label>Jour <input type="date" id="day"></label>
+        <button id="day-next" aria-label="Jour suivant">›</button>
+        <button id="history-load" class="primary">Charger</button>
+        <span class="hint" id="history-cost"></span>
+      </div>
+      <div class="legend" aria-label="Légende">
+        <span><svg width="22" height="10" aria-hidden="true"><line x1="1" y1="5" x2="21" y2="5" stroke="#257de0" stroke-width="2"/></svg>Température mesurée</span>
+        <span><svg width="22" height="10" aria-hidden="true"><line x1="1" y1="5" x2="21" y2="5" stroke="#f47230" stroke-width="2" stroke-dasharray="5 3"/></svg>Consigne</span>
+        <span><svg width="22" height="10" aria-hidden="true"><line x1="1" y1="5" x2="21" y2="5" stroke="#00b894" stroke-width="2"/></svg>Humidité</span>
+        <span>Demande de chauffe
+          <svg width="66" height="10" aria-hidden="true"><rect x="0" y="1" width="20" height="8" rx="2" fill="#f47230" fill-opacity=".3"/><rect x="23" y="1" width="20" height="8" rx="2" fill="#f47230" fill-opacity=".6"/><rect x="46" y="1" width="20" height="8" rx="2" fill="#f47230"/></svg>
+          faible · moyenne · forte</span>
+        <span>État
+          <svg width="12" height="10" aria-hidden="true"><rect x="0" y="1" width="12" height="8" rx="2" fill="#6a4ce2"/></svg>manuel
+          <svg width="12" height="10" aria-hidden="true"><rect x="0" y="1" width="12" height="8" rx="2" fill="#e24d8b"/></svg>fenêtre ouverte
+          <svg width="12" height="10" aria-hidden="true"><rect x="0" y="1" width="12" height="8" rx="2" fill="#8a9b9c"/></svg>absence</span>
+        <span><svg width="22" height="12" aria-hidden="true"><defs><pattern id="legend-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#b9c6c7" stroke-width="2"/></pattern></defs><rect x="0" y="0" width="22" height="12" rx="2" fill="url(#legend-hatch)"/></svg>Sonde déconnectée</span>
+        <span><svg width="22" height="10" aria-hidden="true"><line x1="1" y1="5" x2="21" y2="5" stroke="#4d6163" stroke-width="2"/></svg>Extérieur</span>
+      </div>
+      <p class="hint" id="history-day-note"></p>
+      <div id="history-rooms"></div>
+    </section>
+    <details id="autopilot" hidden>
+      <summary><span class="ap-title">Mode local (HomeKit)</span> <span id="ap-state" class="pill"></span></summary>
+      <div class="ap-body">
+        <fieldset id="ap-bridge">
+          <legend>Bridge HomeKit</legend>
+          <div id="ap-bridge-slot"></div>
+          <div id="ap-copy" hidden>
+            <button id="copy-schedules">Copier les programmes pour le mode local</button>
+            <p class="hint" id="copy-info"></p>
+            <p class="hint">À refaire après chaque changement de programme dans tado° : en local, Tado° Manager applique cette copie.</p>
+          </div>
+        </fieldset>
+        <fieldset id="ap-relay">
+          <legend>En cas de coupure d’internet</legend>
+          <label><input type="checkbox" id="ap-failover"> Prendre le relais en local si internet est coupé</label>
+          <label><input type="checkbox" id="ap-autostart"> Lancer Tado° Manager en arrière-plan à l’ouverture de session</label>
+          <p class="hint">Tado° Manager vérifie chaque minute qu’il joint tado°, sans consommer de quota. Fermer la fenêtre ne l’arrête pas : utilisez « Quitter Tado° Manager » dans l’icône de la barre.</p>
+        </fieldset>
+        <fieldset id="ap-rules">
+          <legend>Règles de pilotage</legend>
+          <label id="ap-enabled-label"><input type="checkbox" id="ap-enabled"> Appliquer les programmes copiés automatiquement en mode local</label>
+          <label><input type="checkbox" id="ap-away"> Absent : limiter les consignes à
+            <input type="number" id="ap-away-celsius" min="5" max="20" step="0.5" aria-label="Température d’absence"> °C</label>
+          <label><input type="checkbox" id="ap-window"> Couper le chauffage 15 min si une fenêtre ouverte est détectée
+            <span class="badge warn">expérimental</span></label>
+          <p class="hint" id="ap-rules-hint"></p>
+        </fieldset>
+        <fieldset id="ap-activity">
+          <legend>Activité</legend>
+          <p class="hint" id="ap-status"></p>
+          <ul id="ap-journal"></ul>
+        </fieldset>
+      </div>
+    </details>
+    <div class="quota" id="quota" hidden role="status" aria-live="polite">
+      <div class="quota-main">
+        <span id="quota-text"></span>
+        <span class="quota-meter" id="quota-meter" hidden><span id="quota-fill"></span></span>
+        <label class="quota-reserve">Réserve pour les commandes
+          <input type="number" id="quota-reserve" min="0" max="50" step="1" data-free="true"></label>
+      </div>
+      <p class="hint" id="quota-local"></p>
+    </div>
+    <footer>Actualisation manuelle pour limiter les appels API. Après une erreur réseau sur une commande, vérifiez l’état avant de réessayer.
+      <br>Non affilié à tado°. Connexion et appareils réels non validés pendant le développement.</footer>
+  </main>
+  <footer class="statusbar" id="statusbar" hidden aria-label="Barre d’état">
+    <label class="home-picker"><span>Maison</span>
+      <span class="select-wrap"><select id="homes" aria-label="Choisir la maison"></select></span></label>
+    <span class="badge" id="generation"></span><span class="badge" id="auth-method"></span>
+    <span class="pill" id="sb-local" hidden></span>
+    <span class="pill" id="sb-live" hidden></span>
+    <span id="updated" aria-live="polite"></span>
+  </footer>
+</body>
+</html>
