@@ -676,14 +676,13 @@ function homeBar() {
 
   const heating = heatingRooms();
   const allOff = heating.length > 0 && heating.every(r => r.power === 'OFF');
-  const toggle = node('button', undefined, 'home-switch');
+  // One button that names what it does: "OFF" switches every room off, then it becomes "Programme", which puts
+  // them back on their programme (and back to "OFF").
+  const toggle = node('button', undefined, 'home-power');
   toggle.type = 'button';
-  toggle.setAttribute('role', 'switch');
-  toggle.setAttribute('aria-checked', String(!allOff));
-  toggle.setAttribute('aria-label', 'Toutes les pièces sur leur programme (sinon éteintes)');
-  const track = node('span', undefined, 'home-switch-track');
-  track.append(node('span', undefined, 'home-switch-thumb'));
-  toggle.append(node('span', 'OFF', 'home-switch-off'), track, node('span', 'Programme', 'home-switch-on'));
+  toggle.dataset.next = allOff ? 'resume' : 'off';
+  toggle.append(homeIcon(allOff ? ['M4 6h16v14H4z', 'M4 10h16', 'M8 3v5', 'M16 3v5'] : ['M12 3v9', 'M6.3 7.5a8 8 0 1 0 11.4 0']),
+    node('span', allOff ? 'Programme' : 'OFF'));
   toggle.title = allOff ? 'Toutes les pièces sont éteintes : remettre leur programme' : 'Éteindre toutes les pièces';
   toggle.addEventListener('click', () => homeAction(allOff ? 'resume' : 'off'));
 
