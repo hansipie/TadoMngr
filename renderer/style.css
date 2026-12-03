@@ -99,16 +99,14 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: #
 .span-ticks span { position: absolute; left: calc(var(--at) * 100%); transform: translateX(-50%); }
 .span-ticks .span-infinity { font-size: 15px; line-height: 1; }
 @media (prefers-reduced-motion: reduce) { .span-thumb, .span-slider.dragging .span-thumb { transition: none; } }
-/* Home-wide actions, under the cards: away / back home, the OFF ⇄ Programme switch, Boost. */
+/* Home-wide actions, under the cards: away / back home, Programme, Boost, OFF. */
 .home-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 14px; margin-top: 4px; }
 .home-actions > button { display: inline-flex; align-items: center; gap: 9px; padding: 11px 18px; border-radius: 12px; min-height: 48px; }
 .home-icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .home-presence[aria-pressed="true"] { background: #fff3e3; border-color: #e5912a; color: #8a4d0b; }
-.home-power { min-width: 150px; justify-content: center; }
-.home-power[data-next="off"] { color: #4f5d5e; }
-.home-power[data-next="off"]:hover:not(:disabled) { background: #eef1f1; border-color: #788687; }
-.home-power[data-next="resume"] { background: #007d70; color: white; border-color: #007d70; }
-.home-power[data-next="resume"]:hover:not(:disabled) { background: #00675d; }
+.home-off { color: #4f5d5e; }
+.home-off:hover:not(:disabled) { background: #eef1f1; border-color: #788687; }
+.home-programme { color: #00675d; }
 .home-boost { color: #b0451c; }
 .home-boost .home-icon { fill: #f4a23c; stroke: #d9601f; }
 .home-boost small { font-weight: 500; color: #8a6b5e; font-size: 12px; }
