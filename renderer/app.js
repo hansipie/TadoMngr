@@ -39,8 +39,13 @@ const messages = {
   INVALID_SCHEDULE: 'Programme tado° inattendu : copie refusée pour ne rien deviner.',
 };
 function say(text, error = false) { $('message').textContent = text; $('message').className = error ? 'error' : ''; }
+/* Bumped by a sign-out, which stays possible while an operation runs: that operation is abandoned, and nothing it
+   receives afterwards reaches the page (its next call() fails silently, its error is not shown). */
+let epoch = 0;
 async function call(method, ...args) {
+  const at = epoch;
   const result = await window.tado[method](...args);
+  if (at !== epoch) throw new Error('STALE');
   if (result.quota) renderQuota(result.quota);
   if (!result.ok) {
     const error = new Error(result.error.code);
@@ -52,14 +57,16 @@ async function call(method, ...args) {
 async function run(work) {
   if (busy) return;
   busy = true;
+  const at = epoch;
   lock();
   try { await work(); }
   catch (error) {
+    if (at !== epoch) return;
     const detail = error.detail;
     say((messages[error.message] || 'Réponse inattendue. Réessayez après avoir vérifié votre connexion.')
       + (detail?.status ? ' (HTTP ' + detail.status + ')' : '')
       + (detail?.retryAfter != null ? ' Réessai après ' + detail.retryAfter + ' s.' : ''), true);
-  } finally { busy = false; lock(); }
+  } finally { if (at === epoch) { busy = false; lock(); } }
 }
 function lock() {
   // data-free controls (cancelling a pending login) stay usable while an operation runs.
@@ -375,10 +382,18 @@ function signedOut() {
   $('login').hidden = false; $('logout').hidden = true; $('welcome').hidden = false;
   $('toolbar').hidden = true; $('statusbar').hidden = true; $('quota').hidden = true; $('rooms').replaceChildren();
 }
-$('logout').addEventListener('click', () => run(async () => {
-  await call('logout');
-  signedOut(); say('Session locale effacée.');
-}));
+// Always usable (data-free): it is the way out of an operation that does not end.
+$('logout').addEventListener('click', async () => {
+  epoch++;
+  busy = true; lock();
+  const at = epoch;
+  try {
+    await call('logout');
+    signedOut(); say('Session locale effacée.');
+  } catch (error) {
+    if (at === epoch) say(messages[error.message] || 'Déconnexion impossible. Fermez puis relancez Tado° Manager.', true);
+  } finally { if (at === epoch) { busy = false; lock(); } }
+});
 $('homes').addEventListener('change', () => run(async () => {
   activeHome = homes.find(home => home.id === Number($('homes').value)) ?? null;
   $('rooms').replaceChildren(); resetHistory();

@@ -319,3 +319,43 @@ test('HomeKit link pairs, reads, writes and unpairs against a simulated bridge',
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a bridge that stops answering never blocks: each exchange has a deadline, then the connections are closed', async () => {
+  // hap-controller double whose requests never end, as when the bridge drops a connection without closing it.
+  const closed = [];
+  const never = () => new Promise(() => {});
+  class HttpClient extends EventEmitter {
+    constructor() { super(); this.hang = false; }
+    getAccessories() {
+      if (this.hang) return never();
+      return Promise.resolve({ accessories: [{ aid: 2, services: [
+        { type: full('3E'), characteristics: [{ type: full('30'), iid: 2, value: 'RU1234567890', perms: ['pr'] }] },
+        { type: full('4A'), characteristics: [
+          { type: full('35'), iid: 10, value: 20, perms: ['pr', 'pw', 'ev'] },
+          { type: full('33'), iid: 11, value: 3, perms: ['pr', 'pw', 'ev'] }] }] }] });
+    }
+    getCharacteristics() { return never(); }
+    subscribeCharacteristics() { return never(); }
+    setCharacteristics() { return never(); }
+    pairSetup() { return never(); }
+    close() { closed.push(this); return Promise.resolve(); }
+  }
+  const link = new HomeKitLink({ lib: { HttpClient }, exchangeMs: 20 });
+  await link.connect(record());
+  let lost = 0;
+  link.on('lost', () => { lost += 1; });
+  await rejectsCode(link.read(), 'LOCAL_UNREACHABLE');
+  assert.equal(lost, 1);
+  assert.equal(closed.length, 1);
+  // The session stays usable: the next exchange opens a fresh connection (here, it hangs again and times out again).
+  assert.equal(link.connected, true);
+  await rejectsCode(link.subscribe(), 'LOCAL_EVENTS_FAILED');
+  await rejectsCode(link.write(2, [[HAP.targetTemp, 21]]), 'LOCAL_WRITE_FAILED');
+  await rejectsCode(link.pair({ address: '192.168.1.20', port: 80 }, '031-45-154'), 'LOCAL_PAIRING_FAILED');
+  await link.close();
+
+  // Opening the session on a bridge that does not answer fails instead of waiting.
+  const hanging = new HomeKitLink({ lib: { HttpClient: class extends HttpClient { constructor() { super(); this.hang = true; } } }, exchangeMs: 20 });
+  await rejectsCode(hanging.connect(record()), 'LOCAL_UNREACHABLE');
+  assert.equal(hanging.connected, false);
+});
