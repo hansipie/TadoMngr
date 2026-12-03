@@ -18,7 +18,7 @@ export class SessionStore {
     try { bytes = await readFile(this.file); } catch { return null; }
     try {
       if (!this.available) return null;
-      const value = JSON.parse(this.cipher.decrypt(bytes));
+      const value = JSON.parse(await this.cipher.decrypt(bytes));
       if (value?.version !== 1 || !METHODS.has(value.method) || typeof value.refresh !== 'string'
         || !value.refresh || value.refresh.length > 4096) throw new Error('invalid');
       return { refresh: value.refresh, method: value.method };
@@ -36,7 +36,7 @@ export class SessionStore {
         throw new ProtocolError('INVALID_TOKEN');
       }
       const temporary = `${this.file}.tmp`;
-      await writeFile(temporary, this.cipher.encrypt(JSON.stringify({ version: 1, method, refresh })), { mode: 0o600 });
+      await writeFile(temporary, await this.cipher.encrypt(JSON.stringify({ version: 1, method, refresh })), { mode: 0o600 });
       await rename(temporary, this.file);
     });
   }

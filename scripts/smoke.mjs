@@ -8,8 +8,9 @@ try {
   // Own profile: never touches the real pairing, and the single-instance lock does not clash with a running Tado° Manager.
   app.setPath('userData', (await import('node:fs')).mkdtempSync((await import('node:path')).join((await import('node:os')).tmpdir(), 'tadomngr-smoke-')));
   await import('../electron/main.mjs');
-  await new Promise(resolve => setImmediate(resolve));
-  const win = BrowserWindow.getAllWindows()[0];
+  // The window opens once the start-up work (keyring check, migration) is done: wait for it (the watchdog bounds this).
+  let win;
+  while (!(win = BrowserWindow.getAllWindows()[0])) await new Promise(resolve => setTimeout(resolve, 20));
   if (win.webContents.isLoading()) await new Promise(resolve => win.webContents.once('did-finish-load', resolve));
   const result = await win.webContents.executeJavaScript(`(async () => ({
     title: document.title,

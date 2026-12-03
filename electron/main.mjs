@@ -53,12 +53,21 @@ const autostart = new Autostart({
   command: app.isPackaged ? [process.execPath, HIDDEN_FLAG] : [process.execPath, app.getAppPath(), HIDDEN_FLAG],
 });
 const link = new HomeKitLink();
-// On Linux, safeStorage falls back to a fixed key when no keyring is running: treat that as no encryption.
+/* The keyring, through safeStorage's asynchronous API (the synchronous one is deprecated). Whether it is usable is
+   asked once, as soon as the app is ready and before any store is read; on Linux, safeStorage falls back to a fixed
+   key when no keyring is running: treat that as no encryption. Data written by the former synchronous calls is read
+   back by the asynchronous ones. */
+let keyring = false;
+const probeKeyring = async () => {
+  try {
+    keyring = await safeStorage.isAsyncEncryptionAvailable()
+      && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text');
+  } catch { keyring = false; }
+};
 const cipher = {
-  available: () => safeStorage.isEncryptionAvailable()
-    && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
-  encrypt: text => safeStorage.encryptString(text),
-  decrypt: data => safeStorage.decryptString(data),
+  available: () => keyring,
+  encrypt: text => safeStorage.encryptStringAsync(text),
+  decrypt: async data => (await safeStorage.decryptStringAsync(data)).result,
 };
 /* "Stay signed in": the tado° refresh token, encrypted with the keyring. `remember` is the choice made at login
    (or implied by a session found at launch); every token tado° issues replaces the stored one. */
@@ -735,7 +744,7 @@ async function migrate() {
   }
   try {
     await migrateLegacy({ oldDir, newDir: app.getPath('userData'), decrypt: decryptLegacy,
-      encrypt: text => { if (!cipher.available()) throw new Error('keyring'); return safeStorage.encryptString(text); } });
+      encrypt: text => { if (!cipher.available()) throw new Error('keyring'); return cipher.encrypt(text); } });
   } catch {
     dialog.showErrorBox('Tado° Manager', 'Les données de l’ancienne version (MyTado) n’ont pas pu être reprises : '
       + 'appairage du bridge et session tado° ne sont pas disponibles. Elles restent intactes dans '
@@ -751,6 +760,7 @@ else app.on('second-instance', () => { if (app.isReady()) showWindow(); });
 app.on('before-quit', () => { quitting = true; });
 
 app.whenReady().then(async () => {
+await probeKeyring();
 // Before anything reads the data folder.
 if (!(await migrate())) { app.exit(0); return; }
 secureSession(session.defaultSession);

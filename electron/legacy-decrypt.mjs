@@ -25,8 +25,10 @@ app.whenReady().then(async () => {
     const files = JSON.parse(input);
     if (!Array.isArray(files) || !files.every(f => typeof f === 'string' && path.dirname(f) === legacyDir
       && SECRETS.includes(path.basename(f)))) throw new Error('refused');
-    if (!safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === 'basic_text') throw new Error('keyring');
-    answer = { ok: true, texts: files.map(f => safeStorage.decryptString(readFileSync(f))) };
+    if (!(await safeStorage.isAsyncEncryptionAvailable()) || safeStorage.getSelectedStorageBackend?.() === 'basic_text') throw new Error('keyring');
+    const texts = [];
+    for (const f of files) texts.push((await safeStorage.decryptStringAsync(readFileSync(f))).result);
+    answer = { ok: true, texts };
   } catch {
     answer = { ok: false };
   }
