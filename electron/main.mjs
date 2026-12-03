@@ -1,0 +1,780 @@
+import { app, BrowserWindow, ipcMain, dialog, session, safeStorage, Tray, Menu, Notification, nativeImage } from 'electron';
+import os from 'node:os';
+import { readFileSync, readlinkSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { Auth, DEVICE, OAUTH } from '../src/auth.mjs';
+import { TadoClient } from '../src/client.mjs';
+import { ProtocolError, Transport } from '../src/transport.mjs';
+import { Quota } from '../src/quota.mjs';
+import { HomeKitLink, localAddress, port as hapPort } from '../src/homekit.mjs';
+import { PairingStore } from '../src/pairing-store.mjs';
+import { SessionStore } from '../src/session-store.mjs';
+import { LocalClient } from '../src/local.mjs';
+import { Autopilot, SettingsFile } from '../src/autopilot.mjs';
+import { Journal } from '../src/journal.mjs';
+import { Failover } from '../src/failover.mjs';
+import { LocalPeriod, Monitor, tlsProbe } from '../src/connectivity.mjs';
+import { LocalHistory } from '../src/local-history.mjs';
+import { LiveFeed } from '../src/live.mjs';
+import { reportDate } from '../src/client.mjs';
+import { Autostart, HIDDEN_FLAG, trayBitmap } from '../src/background.mjs';
+import { LEGACY, migrateLegacy } from '../src/migration.mjs';
+
+const directory = path.dirname(fileURLToPath(import.meta.url));
+const ui = pathToFileURL(path.join(directory, '../renderer/index.html')).href;
+const quota = new Quota();
+const transport = new Transport({ quota });
+const auth = new Auth(transport);
+const client = new TadoClient(auth, transport);
+let mainWindow, loginWindow, loginActive = false, busy = false;
+// 'cloud' after a tado° login, 'local' when driving the bridge over HomeKit, null when signed out.
+let store = null, local = null, journal = null, autopilot = null, localHistory = null, live = null;
+// Internet watch and current local period (for reconciliation).
+let monitor = null, period = null, switching = false;
+// Who drives the heating ('cloud', 'local' or nobody) and the internet cut in progress, if any.
+const failover = new Failover({
+  resources: () => { pairing(); return { local, autopilot, period, journal }; },
+  cloudConnected: () => auth.connected,
+});
+failover.on('event', type => {
+  notify(type);
+  // Back on the cloud after a cut: the HomeKit session was closed with the local driving; reopen it read-only.
+  if (type === 'online') void startLive();
+  if (type === 'online-login') live?.stop();
+});
+// Background running: tray icon once a bridge is paired; closing the window then only hides it.
+let tray = null, quitting = false;
+const startHidden = process.argv.includes(HIDDEN_FLAG);
+const autostart = new Autostart({
+  directory: path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart'),
+  command: app.isPackaged ? [process.execPath, HIDDEN_FLAG] : [process.execPath, app.getAppPath(), HIDDEN_FLAG],
+});
+const link = new HomeKitLink();
+// On Linux, safeStorage falls back to a fixed key when no keyring is running: treat that as no encryption.
+const cipher = {
+  available: () => safeStorage.isEncryptionAvailable()
+    && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
+  encrypt: text => safeStorage.encryptString(text),
+  decrypt: data => safeStorage.decryptString(data),
+};
+/* "Stay signed in": the tado° refresh token, encrypted with the keyring. `remember` is the choice made at login
+   (or implied by a session found at launch); every token tado° issues replaces the stored one. */
+let sessions = null, remember = false;
+const sessionStore = () => (sessions ??= new SessionStore({ file: path.join(app.getPath('userData'), 'tado-session.bin'), cipher }));
+auth.onToken = token => {
+  if (token === null) return sessionStore().remove();
+  if (remember && sessionStore().available) return sessionStore().save(token);
+  return undefined;
+};
+async function forgetSession() { remember = false; await sessionStore().remove().catch(() => {}); }
+
+function pairing() {
+  const data = app.getPath('userData');
+  store ??= new PairingStore({ file: path.join(data, 'homekit-pairing.bin'), cipher });
+  local ??= new LocalClient({ link, store });
+  journal ??= new Journal({ file: path.join(data, 'local-journal.jsonl') });
+  localHistory ??= new LocalHistory({ directory: path.join(data, 'local-history') });
+  autopilot ??= new Autopilot({ local, journal, history: localHistory,
+    settings: new SettingsFile({ file: path.join(data, 'local-autopilot.json') }) });
+  period ??= new LocalPeriod({ file: path.join(data, 'local-period.json') });
+  if (!live) {
+    live = new LiveFeed({ link, local });
+    // A notice without data: the page asks for the values it shows (closed IPC list).
+    live.on('update', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tadomngr-event', 'live');
+    });
+  }
+  return { store, local };
+}
+const leaveLocal = () => failover.leaveLocal();
+
+/* Real-time values in cloud mode: with a paired bridge, the HomeKit session is opened beside the tado° session,
+   for reading only (commands still go through tado°). No quota is used. In local mode the session already exists. */
+async function startLive() {
+  if (failover.mode !== 'cloud') return;
+  try { if (!(await pairing().store.load())) return; } catch { return; }
+  await live.start();
+}
+// The values the page shows for a home, from the bridge, without any request.
+function liveRooms(homeId) {
+  if (!live || !local?.connected) return { source: null, updatedAt: null, rooms: [] };
+  let rooms = [];
+  try { rooms = local.liveRooms(homeId); } catch { /* home not linked to the bridge */ }
+  return { ...live.status(), rooms };
+}
+
+/* Automatic switch. Only once a bridge is paired: the monitor probes the tado° host (TLS only, no quota).
+   Internet cut while in cloud mode, with "failover" on: Tado° Manager opens the HomeKit session and the autopilot
+   applies the copied programmes. Internet back: the cloud is the reference again; the local changes of the
+   period are offered for reconciliation. The cloud session is kept in memory during the cut. */
+const NOTICES = {
+  outage: ['Internet coupé', 'Tado° Manager pilote le chauffage en local avec les programmes copiés.'],
+  online: ['Internet revenu', 'Le cloud tado° reprend la main. Ouvrez Tado° Manager pour réconcilier les changements faits hors ligne.'],
+  'online-login': ['Internet revenu', 'Le cloud tado° reprend la main. Reconnectez-vous dans Tado° Manager pour réconcilier.'],
+};
+function notify(type) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tadomngr-event', type);
+  updateTray();
+  if (NOTICES[type] && Notification.isSupported()) {
+    const [title, body] = NOTICES[type];
+    const notice = new Notification({ title, body, silent: false });
+    notice.on('click', showWindow);
+    notice.show();
+  }
+}
+
+function showWindow() {
+  if (!mainWindow) createWindow();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show(); mainWindow.focus();
+}
+// "About": the version is read from the application's own package.json (app.getVersion() gives Electron's
+// version when started from another folder), the single place to change it.
+const ABOUT = Object.freeze({ name: 'Tado° Manager', credit: 'ansicode' });
+const VERSION = (() => {
+  try { return String(JSON.parse(readFileSync(path.join(directory, '../package.json'), 'utf8')).version); }
+  catch { return app.getVersion(); }
+})();
+const about = () => ({ ...ABOUT, version: VERSION });
+function showAbout() {
+  const { name, version, credit } = about();
+  const options = { type: 'info', buttons: ['Fermer'], title: 'À propos de ' + name,
+    message: `${name} ${version}`, detail: `Pilotage du chauffage tado°.\nCrédit : ${credit}` };
+  void (mainWindow && mainWindow.isVisible() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options));
+}
+function trayState() {
+  const driving = !!autopilot?.status().driving;
+  if (failover.outage) return { colour: 'local', text: driving ? 'Internet coupé · pilotage local actif' : 'Internet coupé · pilotage local à l’arrêt' };
+  if (failover.mode === 'local') return { colour: 'local', text: driving ? 'Mode local · pilotage automatique actif' : 'Mode local · pilotage manuel' };
+  if (failover.mode === 'cloud') return { colour: 'cloud', text: 'Mode cloud tado°' };
+  return { colour: 'idle', text: 'Non connecté · surveillance de la connexion' };
+}
+function updateTray() {
+  if (!tray || tray.isDestroyed()) return;
+  const { colour, text } = trayState();
+  tray.setImage(nativeImage.createFromBitmap(trayBitmap(colour), { width: 32, height: 32 }));
+  tray.setToolTip(`Tado° Manager · ${text}`);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: text, enabled: false },
+    { type: 'separator' },
+    { label: 'Ouvrir Tado° Manager', click: showWindow },
+    { label: 'À propos', click: showAbout },
+    { label: 'Quitter Tado° Manager', click: () => { quitting = true; app.quit(); } },
+  ]));
+}
+// The tray exists once a bridge is paired: only then is there something to do in the background.
+async function ensureTray() {
+  try { if (!(await pairing().store.load())) return false; } catch { return false; }
+  if (!tray) {
+    tray = new Tray(nativeImage.createFromBitmap(trayBitmap('idle'), { width: 32, height: 32 }));
+    tray.on('click', showWindow);
+    setInterval(updateTray, 60000).unref?.();
+  }
+  updateTray();
+  return true;
+}
+async function watch() {
+  if (!(await ensureTray())) return;
+  if (!monitor) {
+    monitor = new Monitor();
+    monitor.on('change', ({ online }) => { void onConnectivity(online); });
+  }
+  monitor.start();
+}
+async function onConnectivity(online) {
+  if (switching || online !== monitor?.online) return;
+  // Never switch under an operation in progress: try again shortly with the state of that moment.
+  if (busy || loginActive) { setTimeout(() => { void onConnectivity(monitor?.online); }, 5000).unref?.(); return; }
+  switching = true; busy = true;
+  try { await failover.onConnectivity(online); } finally { switching = false; busy = false; }
+}
+async function cloudSession(session) {
+  await failover.cloudSession();
+  void watch();
+  void startLive();
+  return session;
+}
+const active = () => (failover.mode === 'local' ? local : client);
+
+function secureSession(s) {
+  s.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  s.setPermissionCheckHandler(() => false);
+  s.on('will-download', event => event.preventDefault());
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1100, height: 800, minWidth: 700, minHeight: 600, title: 'Tado° Manager', show: !startHidden || !!mainWindow,
+    backgroundColor: '#f4f6f7', autoHideMenuBar: true,
+    webPreferences: { preload: path.join(directory, 'preload.cjs'),
+      nodeIntegration: false, contextIsolation: true, sandbox: true,
+      webSecurity: true, webviewTag: false },
+  });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', event => event.preventDefault());
+  mainWindow.webContents.on('will-attach-webview', event => event.preventDefault());
+  // With the tray, closing only hides the window: the watch and the autopilot keep running.
+  mainWindow.on('close', event => {
+    if (tray && !quitting) { event.preventDefault(); loginWindow?.close(); mainWindow.hide(); }
+  });
+  mainWindow.on('closed', () => { mainWindow = null; loginWindow?.close(); auth.logout(); client.clear();
+    void leaveLocal(); });
+  void mainWindow.loadURL(ui);
+}
+
+// Throwaway, sandboxed window on a fresh session partition: no cookies or storage outlive the login.
+function openLoginWindow() {
+  const isolated = session.fromPartition('login-' + randomUUID());
+  secureSession(isolated);
+  const win = new BrowserWindow({
+    parent: mainWindow, width: 520, height: 760, title: 'Connexion tado°',
+    autoHideMenuBar: true,
+    webPreferences: { session: isolated, nodeIntegration: false,
+      contextIsolation: true, sandbox: true, webSecurity: true },
+  });
+  loginWindow = win;
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const cleanup = async () => {
+    if (loginWindow === win) loginWindow = null;
+    if (!win.isDestroyed()) win.close();
+    await isolated.clearStorageData();
+    await isolated.clearCache();
+  };
+  return { win, cleanup };
+}
+
+/* Device code flow (default): the user approves on tado°'s page, in this window or any other browser.
+   The window only ever leaves for HTTPS pages; closing it does not cancel (the code can be used elsewhere). */
+let deviceLogin = null;
+async function deviceStart() {
+  if (loginActive || busy) throw new ProtocolError('BUSY');
+  loginActive = true;
+  client.clear();
+  quota.begin('connexion');
+  try {
+    const info = await auth.deviceBegin();
+    const { win, cleanup } = openLoginWindow();
+    const guard = (event, target) => {
+      let parsed;
+      try { parsed = new URL(target); } catch { event.preventDefault(); return; }
+      if (parsed.protocol !== 'https:') event.preventDefault();
+    };
+    win.webContents.on('will-redirect', guard);
+    win.webContents.on('will-navigate', guard);
+    // Re-derived from the fixed tado° verification page, never taken from the server response.
+    const page = new URL(DEVICE.verification);
+    page.searchParams.set('user_code', info.userCode);
+    win.loadURL(page.href).catch(() => {});
+    deviceLogin = { cleanup };
+    return { userCode: info.userCode, verificationUri: info.verificationUri, expiresIn: info.expiresIn };
+  } catch (error) {
+    loginActive = false;
+    auth.logout();
+    throw error;
+  } finally { quota.end(); }
+}
+async function deviceWait() {
+  const current = deviceLogin;
+  if (!current) throw new ProtocolError('LOGIN_CANCELLED');
+  quota.begin('connexion');
+  try {
+    await auth.deviceWait();
+    return { connected: auth.connected, method: auth.method };
+  } catch (error) {
+    auth.logout();
+    throw error;
+  } finally {
+    if (deviceLogin === current) deviceLogin = null;
+    loginActive = false;
+    quota.end();
+    await current.cleanup();
+  }
+}
+
+/* Web flow (opt-in, discouraged): reuses the tado° web app client and intercepts its redirect. */
+async function login() {
+  if (loginActive || busy) throw new ProtocolError('BUSY');
+  loginActive = true;
+  client.clear();
+  const url = auth.begin();
+  quota.begin('connexion');
+  const { win, cleanup } = openLoginWindow();
+  const timerMs = 300000;
+  try {
+    await new Promise((resolve, reject) => {
+      let finishing = false;
+      const timer = setTimeout(() => {
+        if (!finishing) { finishing = true; reject(new ProtocolError('LOGIN_TIMEOUT')); win.close(); }
+      }, timerMs);
+      const navigate = (event, target) => {
+        let parsed;
+        try { parsed = new URL(target); } catch { event.preventDefault(); return; }
+        const redirect = new URL(OAUTH.redirect);
+        if (parsed.origin === redirect.origin && parsed.pathname === redirect.pathname) {
+          event.preventDefault();
+          if (finishing) return;
+          finishing = true;
+          clearTimeout(timer);
+          auth.complete(target).then(resolve, reject).finally(() => { if (!win.isDestroyed()) win.close(); });
+        } else if (parsed.protocol !== 'https:') event.preventDefault();
+      };
+      win.webContents.on('will-redirect', navigate);
+      win.webContents.on('will-navigate', navigate);
+      win.on('closed', () => {
+        clearTimeout(timer);
+        if (!finishing) { finishing = true; reject(new ProtocolError('LOGIN_CANCELLED')); }
+      });
+      win.loadURL(url).catch(() => {
+        if (!finishing) { finishing = true; clearTimeout(timer);
+          reject(new ProtocolError('LOGIN_LOAD_FAILED')); win.close(); }
+      });
+    });
+    return { connected: auth.connected, method: auth.method };
+  } catch (error) {
+    auth.logout();
+    throw error;
+  } finally {
+    loginActive = false;
+    quota.end();
+    await cleanup();
+  }
+}
+
+/* Budget check before an operation that reaches the API. Throws when the quota cannot cover it.
+   A read that would eat into the share reserved for heating commands needs an explicit yes. */
+const KIND = { homes: 'connexion', snapshot: 'pieces', history: 'historique', command: 'commandes', copy: 'autres' };
+async function budget(action, args) {
+  const cost = client.cost(action, args);
+  const verdict = quota.check(cost, { command: action === 'command' });
+  if (!verdict.reserve) return;
+  const { remaining, reserve } = quota.status();
+  const result = await dialog.showMessageBox(mainWindow, {
+    type: 'warning', buttons: ['Annuler', 'Continuer'], defaultId: 0, cancelId: 0,
+    title: 'Quota tado° presque atteint',
+    message: `Cette lecture coûte ${cost.atLeast ? 'au moins ' : ''}${cost.requests} requête${cost.requests > 1 ? 's' : ''} `
+      + `et entame la réserve de ${reserve} gardée pour les commandes de chauffage.`,
+    detail: `Il reste ${remaining} requête${remaining > 1 ? 's' : ''} aujourd’hui sur ce compte tado° (tous appareils et applications confondus).`,
+  });
+  if (result.response !== 1) throw new ProtocolError('QUOTA_RESERVE_DECLINED');
+}
+
+/* Local mode (HomeKit). Pairing and forgetting are confirmed natively: both change the bridge itself. */
+async function localStatus() {
+  const { store: s } = pairing();
+  const available = s.available;
+  let record = null, problem = null;
+  try { record = await s.load(); } catch (error) { problem = error instanceof ProtocolError ? error.code : 'INTERNAL_ERROR'; }
+  return { available, paired: !!record, problem, bridge: record ? record.bridge.name || record.bridge.id : null,
+    homes: record ? record.homes.map(h => ({ id: h.id, name: h.name, rooms: h.zones.filter(z => z.type === 'HEATING').length,
+      programmes: h.schedules ? Object.keys(h.schedules.zones).length : 0, copiedAt: h.schedules?.copiedAt ?? null })) : [],
+    mappedAt: record?.mappedAt ?? null, connected: failover.mode === 'local' && !!local?.connected };
+}
+async function localPair(target, pin) {
+  const { store: s } = pairing();
+  if (!s.available) throw new ProtocolError('LOCAL_STORAGE_UNAVAILABLE');
+  if (await s.load()) throw new ProtocolError('LOCAL_ALREADY_PAIRED');
+  let bridge;
+  if (typeof target === 'string') bridge = link.discovered(target);
+  else if (target && typeof target === 'object' && localAddress(target.address)) {
+    bridge = { id: null, address: target.address, port: hapPort(target.port), name: '' };
+  } else throw new ProtocolError('INVALID_ADDRESS');
+  const result = await dialog.showMessageBox(mainWindow, {
+    type: 'warning', buttons: ['Annuler', 'Appairer'], defaultId: 0, cancelId: 0,
+    title: 'Appairer le bridge tado° avec Tado° Manager',
+    message: 'Tado° Manager deviendra le seul contrôleur HomeKit de ce bridge.',
+    detail: 'Apple Maison, Home Assistant (HomeKit) ou tout autre contrôleur HomeKit déjà appairé doit en être retiré '
+      + 'avant, sinon le bridge refusera. Ensuite, eux ne pourront plus le piloter en local. '
+      + 'Le code d’appairage figure sur l’étiquette du bridge (format 123-45-678).',
+  });
+  if (result.response !== 1) return { cancelled: true };
+  const paired = await link.pair(bridge, pin);
+  paired.bridge.name = bridge.name;
+  // Seed the room map with what the cloud session already read, when there is one.
+  const ids = failover.mode === 'cloud' && auth.connected ? await auth.homeIds().catch(() => []) : [];
+  const homes = ids.map(id => client.zoneMap(id)).filter(Boolean);
+  await s.save({ ...paired, homes, mappedAt: homes.length ? Date.now() : null });
+  return { paired: true };
+}
+async function localForget() {
+  const { store: s } = pairing();
+  const record = await s.load().catch(() => null);
+  const result = await dialog.showMessageBox(mainWindow, {
+    type: 'warning', buttons: ['Annuler', 'Oublier'], defaultId: 0, cancelId: 0,
+    title: 'Oublier le bridge',
+    message: 'Supprimer l’appairage HomeKit de Tado° Manager ?',
+    detail: 'Tado° Manager tente d’abord de se retirer du bridge, ce qui le libère pour un autre contrôleur. '
+      + 'Si le bridge est injoignable, il restera réservé : il faudra alors le réinitialiser (bouton maintenu plus de 10 s).',
+  });
+  if (result.response !== 1) return { cancelled: true };
+  let removed = false;
+  if (record) { try { await link.unpair(record); removed = true; } catch { /* reported below */ } }
+  await leaveLocal();
+  await s.remove();
+  return { forgotten: true, removedOnBridge: removed };
+}
+
+async function dispatch(action, args) {
+  if (action === 'status') return failover.mode === 'local' ? { connected: !!local?.connected, method: 'local' }
+    : { connected: auth.connected, method: auth.method };
+  if (action === 'localStatus') return localStatus();
+  if (action === 'about') return about();
+  // Values already received from the bridge: no request, allowed while another operation runs.
+  if (action === 'live') return liveRooms(args[0]);
+  if (action === 'autopilot') {
+    pairing();
+    if (!autopilot.status().running) await autopilot.load();
+    return { ...autopilot.status(), active: failover.mode === 'local', journal: await journal.list({ limit: 30 }) };
+  }
+  if (action === 'autopilotSet') return autopilotSet(args[0]);
+  if (action === 'connectivity') {
+    pairing();
+    return { online: monitor?.online ?? null, since: monitor?.since ?? null, outage: failover.outage, mode: failover.mode };
+  }
+  if (action === 'reconcile') return failover.reconcile();
+  if (action === 'reconcileDone') { await failover.reconcileDone(); return { done: true }; }
+  if (action === 'startup') return startup();
+  if (action === 'background') return { autostart: await autostart.enabled(), tray: !!tray, linux: process.platform === 'linux' };
+  if (action === 'backgroundSet') {
+    if (typeof args[0] !== 'boolean') throw new ProtocolError('INVALID_PARAMETER');
+    if (process.platform === 'linux') await autostart.set(args[0]);
+    else app.setLoginItemSettings({ openAtLogin: args[0], args: [HIDDEN_FLAG] });
+    return { autostart: process.platform === 'linux' ? await autostart.enabled() : app.getLoginItemSettings().openAtLogin, tray: !!tray };
+  }
+  // Local-only actions: no network, allowed at any time.
+  if (action === 'quota') return quota.status();
+  if (action === 'setReserve') { quota.setReserve(args[0]); return quota.status(); }
+  if (action === 'estimate') {
+    if (!Object.hasOwn(KIND, args[0]) || !Array.isArray(args[1])) throw new ProtocolError('INVALID_ACTION');
+    return active().cost(args[0], args[1]);
+  }
+  if (action === 'logout') {
+    // Also cancels a pending device login: the poll stops at its next tick, without another request.
+    auth.logout(); client.clear(); quota.forgetServer(); loginWindow?.close();
+    // Signing out also forgets the session kept on this computer.
+    await forgetSession();
+    live?.stop();
+    await failover.signOut();
+    return { connected: false };
+  }
+  if (action === 'login') {
+    if (args[0] !== 'web') throw new ProtocolError('INVALID_ACTION');
+    await chooseRemember(args[1]);
+    return cloudSession(await login());
+  }
+  if (action === 'deviceStart') return deviceStart();
+  if (action === 'deviceWait') {
+    await chooseRemember(args[0]);
+    return cloudSession(await deviceWait());
+  }
+  if (busy || loginActive) throw new ProtocolError('BUSY');
+  busy = true;
+  if (['localDiscover', 'localPair', 'localStart', 'localForget'].includes(action)) {
+    try {
+      if (action === 'localDiscover') {
+        if (failover.mode === 'local') throw new ProtocolError('BUSY');
+        return await link.discover();
+      }
+      if (action === 'localPair') {
+        const result = await localPair(args[0], args[1]);
+        if (result.paired) { void watch(); void startLive(); }
+        return result;
+      }
+      if (action === 'localForget') {
+        live?.stop();
+        const result = await localForget();
+        if (result.cancelled) void startLive();
+        // Nothing left to do in the background: no tray, no watch, no autostart.
+        if (result.forgotten) { monitor?.stop(); tray?.destroy(); tray = null; await autostart.set(false).catch(() => {}); }
+        return result;
+      }
+      // Leaving the cloud session: the two modes never drive side by side. The live feed follows the new session.
+      live?.stop();
+      auth.logout(); client.clear(); quota.forgetServer();
+      await failover.startLocal();
+      void watch();
+      return { connected: true, method: 'local' };
+    } finally { busy = false; }
+  }
+  if (failover.mode === 'local') {
+    try { return await localDispatch(action, args); } finally { busy = false; }
+  }
+  quota.begin(KIND[action]);
+  try {
+    if (Object.hasOwn(KIND, action) && action !== 'command') await budget(action, args);
+    if (action === 'homes') return await client.homes();
+    if (action === 'copy') {
+      // Copy of the programmes for the local mode; the room map is refreshed first so the copy has a home.
+      const [homeId] = args;
+      const { store: s } = pairing();
+      if (!(await s.load())) throw new ProtocolError('LOCAL_NOT_PAIRED');
+      const map = client.zoneMap(homeId);
+      if (!map) throw new ProtocolError('SNAPSHOT_REQUIRED');
+      await s.updateHome(map);
+      const copy = await client.scheduleCopy(homeId);
+      await s.updateSchedules(homeId, copy);
+      return { copiedAt: copy.copiedAt, rooms: Object.keys(copy.zones).length, failed: copy.failed.map(f => f.name) };
+    }
+    if (action === 'snapshot') {
+      const rooms = await client.snapshot(args[0], args[1]);
+      // Keeps the stored room map of a paired bridge current; never blocks the reading itself.
+      if (args[1] === 'CLASSIC') {
+        const map = client.zoneMap(args[0]);
+        if (map) {
+          await pairing().store.updateHome(map).catch(() => {});
+          // The live feed maps rooms with this record: a new room or thermostat shows up at once.
+          await local.reload().catch(() => {});
+        }
+      }
+      return rooms;
+    }
+    if (action === 'history') return await client.history(args[0], args[1], args[2]);
+    if (action === 'command') {
+      const [home, generation, room, command] = args;
+      if (!Number.isSafeInteger(home) || !Number.isSafeInteger(room)
+        || !['CLASSIC', 'LINE_X'].includes(generation)
+        || !command || !['set', 'resume'].includes(command.action)
+        || (command.action === 'set' && (!['ON', 'OFF'].includes(command.power)
+          || (command.power === 'ON' && !Number.isFinite(command.temperature))))) {
+        throw new ProtocolError('INVALID_COMMAND');
+      }
+      const result = await dialog.showMessageBox(mainWindow, {
+        type: 'question', buttons: ['Annuler', 'Confirmer'], defaultId: 0, cancelId: 0,
+        title: 'Commande sur un appareil réel',
+        message: command.action === 'resume' ? 'Reprendre le programme automatique ?'
+          : command.power === 'OFF' ? 'Éteindre le chauffage de cette pièce ?'
+          : 'Appliquer la consigne de ' + command.temperature + ' °C ?',
+        detail: 'Maison ' + home + ' · pièce ' + room + '. Cette action modifie votre installation.',
+      });
+      if (result.response !== 1) return { cancelled: true };
+      await budget('command', args);
+      // The client revalidates the session, room, capabilities, duration and payload.
+      await client.command(home, generation, room, command);
+      return { applied: true };
+    }
+    throw new ProtocolError('INVALID_ACTION');
+  } finally { busy = false; quota.end(); }
+}
+
+function validCommand([home, generation, room, command]) {
+  if (!Number.isSafeInteger(home) || !Number.isSafeInteger(room)
+    || !['CLASSIC', 'LINE_X'].includes(generation)
+    || !command || !['set', 'resume'].includes(command.action)
+    || (command.action === 'set' && (!['ON', 'OFF'].includes(command.power)
+      || (command.power === 'ON' && !Number.isFinite(command.temperature))))) {
+    throw new ProtocolError('INVALID_COMMAND');
+  }
+}
+
+/* Autopilot settings. Switching it on is confirmed natively: from then on Tado° Manager changes setpoints by itself. */
+async function autopilotSet(patch) {
+  pairing();
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)
+    || Object.keys(patch).some(k => !['enabled', 'failover', 'away', 'awayCelsius', 'openWindow'].includes(k))) {
+    throw new ProtocolError('INVALID_PARAMETER');
+  }
+  // "enabled" drives the bridge right now: only meaningful in local mode.
+  if ('enabled' in patch && failover.mode !== 'local') throw new ProtocolError('LOCAL_NOT_CONNECTED');
+  if (patch.failover === true && !(await autopilot.load()).failover) {
+    const result = await dialog.showMessageBox(mainWindow, {
+      type: 'warning', buttons: ['Annuler', 'Activer'], defaultId: 0, cancelId: 0,
+      title: 'Relais automatique en cas de coupure',
+      message: 'Si internet est coupé, Tado° Manager passera seul en mode local et appliquera les programmes copiés.',
+      detail: 'La coupure est constatée après environ une minute d’échecs de connexion au serveur tado° (sans consommer de quota). '
+        + 'Au retour d’internet, le cloud redevient la référence et Tado° Manager vous propose, pièce par pièce, de rendre la main '
+        + 'au programme tado°. Fonctionne tant que Tado° Manager est ouvert.',
+    });
+    if (result.response !== 1) return { cancelled: true, ...autopilot.status() };
+  }
+  if (patch.enabled === true && !autopilot.settings.enabled) {
+    const result = await dialog.showMessageBox(mainWindow, {
+      type: 'warning', buttons: ['Annuler', 'Activer'], defaultId: 0, cancelId: 0,
+      title: 'Pilotage local automatique',
+      message: 'Tado° Manager appliquera lui-même les programmes copiés, sans demander de confirmation.',
+      detail: 'Dès l’activation, chaque pièce est remise sur le créneau en cours de son programme ; ensuite, une consigne '
+        + 'est envoyée à chaque changement de créneau. Une commande faite à la main reste en place jusqu’au créneau suivant. '
+        + 'Le pilotage continue fenêtre fermée tant que Tado° Manager tourne (icône dans la barre). Toutes les actions sont notées dans le journal.',
+    });
+    if (result.response !== 1) return { cancelled: true, ...autopilot.status() };
+  }
+  const settings = await autopilot.update(patch);
+  // The change takes effect right away rather than at the next minute.
+  if (failover.mode === 'local') await autopilot.tick();
+  return { ...autopilot.status(), settings };
+}
+
+/* At launch: with a paired bridge and failover on, an unreachable tado° host means Tado° Manager starts in local mode
+   (there is no cloud session to keep: tokens never outlive the process). */
+async function chooseRemember(value) {
+  if (typeof value !== 'boolean') throw new ProtocolError('INVALID_PARAMETER');
+  remember = value && sessionStore().available;
+  if (!remember) await sessionStore().remove().catch(() => {});
+}
+
+async function startup() {
+  if (failover.mode) return { connected: true, method: failover.mode === 'local' ? 'local' : auth.method, outage: !!failover.outage };
+  // Session kept from a previous run: exchanged for a fresh token before anything else.
+  const saved = await sessionStore().load().catch(() => null);
+  let expired = false;
+  if (saved) {
+    remember = true;
+    auth.restore(saved);
+    quota.begin('connexion');
+    try {
+      await auth.access();
+      await watch();
+      return { ...(await cloudSession({ connected: true, method: auth.method })), restored: true };
+    } catch {
+      // Rejected by tado°: signed out (the file is already gone). Unreachable: kept in memory, see below.
+      expired = !auth.connected;
+    } finally { quota.end(); }
+  }
+  await watch();
+  if (!monitor) return restoredOffline(expired);
+  busy = true;
+  try {
+    const result = await failover.startup(() => tlsProbe());
+    if (result.connected) return { connected: true, method: 'local', outage: true };
+    return result.bridgeUnreachable ? { ...(await restoredOffline(expired)), bridgeUnreachable: true } : restoredOffline(expired);
+  } finally { busy = false; }
+}
+// No takeover: with a kept session that tado° could not be asked about (no internet), Tado° Manager still opens in
+// cloud mode, as after a login: requests fail until internet is back, and the watch takes over if it can.
+async function restoredOffline(expired) {
+  if (auth.connected) return { ...(await cloudSession({ connected: true, method: auth.method })), restored: true, offline: true };
+  return { connected: false, expired };
+}
+
+// Same closed list as the cloud path, without quota; history comes from what Tado° Manager recorded locally.
+async function localDispatch(action, args) {
+  if (action === 'homes') return local.homes();
+  if (action === 'snapshot') return local.snapshot(args[0], args[1]);
+  if (action === 'history') {
+    const [home, generation, date] = args;
+    reportDate(date);
+    const rooms = await local.snapshot(home, generation);
+    return localHistory.day(home, date, rooms);
+  }
+  if (action === 'command') {
+    validCommand(args);
+    const [home, , room, command] = args;
+    // For "Programme", the confirmation names exactly what will be sent, from the copied programme.
+    let resume = 'Rendre la main au mode automatique du thermostat ?';
+    if (command.action === 'resume') {
+      const { block } = local.resumePlan(home, room);
+      if (block) resume = block.power === 'OFF' ? `Appliquer le programme : chauffage éteint jusqu’à ${block.end} ?`
+        : `Appliquer le programme : ${block.celsius} °C jusqu’à ${block.end} ?`;
+    }
+    const result = await dialog.showMessageBox(mainWindow, {
+      type: 'question', buttons: ['Annuler', 'Confirmer'], defaultId: 0, cancelId: 0,
+      title: 'Commande locale sur un appareil réel',
+      message: command.action === 'resume' ? resume
+        : command.power === 'OFF' ? 'Éteindre le chauffage de cette pièce ?'
+        : 'Appliquer la consigne de ' + command.temperature + ' °C ?',
+      detail: 'Maison ' + home + ' · pièce ' + room + '. Envoyée au bridge par HomeKit, sur le réseau local. '
+        + 'Sa durée suit le réglage de la pièce dans tado° : le choix de durée de Tado° Manager ne s’applique pas ici.',
+    });
+    if (result.response !== 1) return { cancelled: true };
+    const plan = command.action === 'resume' ? local.resumePlan(home, room) : null;
+    const setting = plan ? (plan.block?.power === 'OFF' ? { power: 'OFF' } : { power: 'ON', celsius: plan.block?.celsius ?? null })
+      : command.power === 'OFF' ? { power: 'OFF' } : { power: 'ON', celsius: command.temperature };
+    let failure = null;
+    try { await local.command(home, args[1], room, command); } catch (error) { failure = error; }
+    // Journaled and held even when the write fails: it may still have reached the bridge.
+    autopilot?.noteManual(home, room);
+    await journal.add({ home, room, name: local.roomName(home, room), reason: 'manuel', ...setting,
+      ok: !failure, error: failure?.code ?? null }).catch(() => {});
+    if (failure) throw failure;
+    return { applied: true };
+  }
+  throw new ProtocolError('INVALID_ACTION');
+}
+
+/* Former technical name "mytado" (src/migration.mjs): at the first launch under "tadomngr", the pairing, the kept
+   session, the history, the journal and the settings are taken over, and so is the autostart entry. */
+function decryptLegacy(files) {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const child = spawn(process.execPath, app.isPackaged ? [LEGACY.flag] : [app.getAppPath(), LEGACY.flag],
+      { env, stdio: ['pipe', 'pipe', 'ignore'] });
+    let out = '';
+    const timer = setTimeout(() => child.kill(), 30000);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.on('error', error => { clearTimeout(timer); reject(error); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      try {
+        const answer = JSON.parse(out.slice(out.lastIndexOf('{"ok"')));
+        if (answer.ok) resolve(answer.texts); else reject(new Error('LEGACY_DECRYPT_FAILED'));
+      } catch { reject(new Error('LEGACY_DECRYPT_FAILED')); }
+    });
+    child.stdin.end(JSON.stringify(files));
+  });
+}
+// The former version still running holds its data folder: it must be closed first.
+function legacyRunning(dir) {
+  try {
+    const pid = Number(readlinkSync(path.join(dir, 'SingletonLock')).split('-').pop());
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+    process.kill(pid, 0);
+    return true;
+  } catch { return false; }
+}
+async function migrate() {
+  const appData = app.getPath('appData'), oldDir = path.join(appData, LEGACY.name);
+  // Only from and to the default folders: a profile set elsewhere (smoke test) never touches the real data.
+  if (app.getPath('userData') !== path.join(appData, app.getName())) return true;
+  if (legacyRunning(oldDir)) {
+    dialog.showErrorBox('Tado° Manager', 'L’ancienne version (MyTado) est encore ouverte. Quittez-la (menu de son icône, '
+      + '« Quitter MyTado »), puis relancez Tado° Manager : ses données seront reprises.');
+    return false;
+  }
+  try {
+    await migrateLegacy({ oldDir, newDir: app.getPath('userData'), decrypt: decryptLegacy,
+      encrypt: text => { if (!cipher.available()) throw new Error('keyring'); return safeStorage.encryptString(text); } });
+  } catch {
+    dialog.showErrorBox('Tado° Manager', 'Les données de l’ancienne version (MyTado) n’ont pas pu être reprises : '
+      + 'appairage du bridge et session tado° ne sont pas disponibles. Elles restent intactes dans '
+      + oldDir + ', et la reprise sera retentée au prochain lancement. Le trousseau du système doit être déverrouillé.');
+  }
+  await autostart.adopt(path.join(path.dirname(autostart.file), LEGACY.desktop)).catch(() => {});
+  return true;
+}
+
+// One instance only: starting Tado° Manager again shows the running one.
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.on('second-instance', () => { if (app.isReady()) showWindow(); });
+app.on('before-quit', () => { quitting = true; });
+
+app.whenReady().then(async () => {
+// Before anything reads the data folder.
+if (!(await migrate())) { app.exit(0); return; }
+secureSession(session.defaultSession);
+ipcMain.handle('tadomngr', async (event, action, ...args) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents
+    || event.senderFrame !== mainWindow.webContents.mainFrame
+    || event.senderFrame.url !== ui) throw new Error('Forbidden sender');
+  try {
+    return { ok: true, value: await dispatch(action, args), quota: quota.status() };
+  } catch (error) {
+    // A network failure on a real request is a hint for the internet watch.
+    if (error instanceof ProtocolError) monitor?.report(error.code);
+    // Never return remote bodies, URLs, credentials or stack traces to the renderer.
+    return { ok: false, quota: quota.status(), error: {
+      code: error instanceof ProtocolError ? error.code : 'INTERNAL_ERROR',
+      status: error instanceof ProtocolError ? error.status : 0,
+      retryAfter: error instanceof ProtocolError ? error.retryAfter : null,
+    } };
+  }
+});
+createWindow();
+// The watch and the tray do not wait for the page. Started hidden without a paired bridge: nothing to do
+// in the background, so the window is shown.
+void watch().then(() => { if (startHidden && !tray) showWindow(); });
+});
+app.on('activate', () => { if (!mainWindow) createWindow(); });
+app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !tray) app.quit(); });

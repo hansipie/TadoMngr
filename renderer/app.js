@@ -1,0 +1,618 @@
+/* No network or credentials here: only the narrowly scoped preload API. */
+const $ = id => document.getElementById(id);
+let homes = [], activeHome = null, rooms = [], busy = false, localMode = false;
+const messages = {
+  NOT_CONNECTED: 'Connectez-vous à tado°.', LOGIN_REQUIRED: 'Votre session a expiré. Reconnectez-vous.',
+  LOGIN_CANCELLED: 'Connexion annulée.', LOGIN_DENIED: 'Connexion refusée par tado°.',
+  INVALID_CALLBACK: 'Réponse de connexion invalide ou expirée.', LOGIN_TIMEOUT: 'Délai de connexion dépassé.',
+  LOGIN_LOAD_FAILED: 'Impossible de charger la page de connexion.',
+  INVALID_DEVICE_RESPONSE: 'Réponse inattendue de tado° pour le code d’appareil. Réessayez plus tard.',
+  BUSY: 'Une opération est déjà en cours.',
+  NETWORK_ERROR: 'Connexion réseau impossible. Une commande déjà envoyée peut avoir été appliquée.',
+  TIMEOUT: 'Délai dépassé. Vérifiez l’état avant de renvoyer une commande.',
+  RATE_LIMITED: 'Quota API atteint. Attendez avant de réessayer.',
+  HTTP_ERROR: 'La requête a été refusée par tado°.',
+  INVALID_TEMPERATURE: 'Consigne hors limites ou pas de température incorrect.',
+  INVALID_DURATION: 'Durée invalide (entre une minute et 24 heures).',
+  INVALID_HOME_CLAIMS: 'La liste des maisons est absente du jeton. Cette version nécessite une adaptation.',
+  ROOM_NOT_CONTROLLABLE: 'Pièce hors ligne, non prise en charge ou capacités inconnues.',
+  HOME_NOT_ALLOWED: 'Maison inaccessible avec cette session.',
+  SESSION_CHANGED: 'La session a changé. Reconnectez-vous.',
+  INVALID_PIN: 'Code d’appairage invalide : 8 chiffres, au format 123-45-678.',
+  INVALID_ADDRESS: 'Adresse invalide : seule une adresse du réseau local (192.168.x.x, 10.x.x.x…) et un port sont acceptés.',
+  LOCAL_BRIDGE_UNKNOWN: 'Bridge introuvable : relancez la recherche.',
+  LOCAL_PAIRING_FAILED: 'Appairage refusé : code incorrect, ou bridge encore appairé à un autre contrôleur HomeKit.',
+  LOCAL_ALREADY_PAIRED: 'Un bridge est déjà appairé. Oubliez-le d’abord.',
+  LOCAL_NOT_PAIRED: 'Aucun bridge appairé.',
+  LOCAL_NOT_CONNECTED: 'Mode local non connecté.',
+  LOCAL_UNREACHABLE: 'Bridge injoignable sur le réseau local. Vérifiez qu’il est allumé et sur le même réseau.',
+  LOCAL_WRITE_FAILED: 'Le bridge a refusé ou n’a pas confirmé la commande. Actualisez avant de réessayer.',
+  LOCAL_INVALID_RESPONSE: 'Réponse HomeKit inattendue du bridge.',
+  LOCAL_UNSUPPORTED: 'Fonction indisponible en mode local.',
+  LOCAL_RESUME_UNSUPPORTED: 'Ce thermostat ne propose pas de mode automatique en HomeKit.',
+  LOCAL_GENERATION: 'Le mode local ne prend en charge que les maisons tado° classiques (bridge V3+).',
+  LOCAL_STORAGE_UNAVAILABLE: 'Aucun trousseau sécurisé disponible (GNOME Keyring, KWallet…) : l’appairage ne peut pas être enregistré chiffré.',
+  LOCAL_STORAGE_CORRUPT: 'Appairage enregistré illisible (trousseau changé ?). Oubliez le bridge puis appairez-le de nouveau.',
+  LOCAL_STORAGE_FAILED: 'Impossible d’enregistrer l’appairage.',
+  LOCAL_MAP_REQUIRED: 'Affichez d’abord les pièces de cette maison pour relier le bridge à ses pièces.',
+  SNAPSHOT_REQUIRED: 'Affichez d’abord les pièces de cette maison.',
+  INVALID_SCHEDULE: 'Programme tado° inattendu : copie refusée pour ne rien deviner.',
+};
+function say(text, error = false) { $('message').textContent = text; $('message').className = error ? 'error' : ''; }
+async function call(method, ...args) {
+  const result = await window.tado[method](...args);
+  if (result.quota) renderQuota(result.quota);
+  if (!result.ok) {
+    const error = new Error(result.error.code);
+    error.detail = result.error;
+    throw error;
+  }
+  return result.value;
+}
+async function run(work) {
+  if (busy) return;
+  busy = true;
+  lock();
+  try { await work(); }
+  catch (error) {
+    const detail = error.detail;
+    say((messages[error.message] || 'Réponse inattendue. Réessayez après avoir vérifié votre connexion.')
+      + (detail?.status ? ' (HTTP ' + detail.status + ')' : '')
+      + (detail?.retryAfter != null ? ' Réessai après ' + detail.retryAfter + ' s.' : ''), true);
+  } finally { busy = false; lock(); }
+}
+function lock() {
+  // data-free controls (cancelling a pending login) stay usable while an operation runs.
+  document.querySelectorAll('button, select, input').forEach(el => {
+    el.disabled = el.dataset.free === 'true' ? false : busy || el.dataset.blocked === 'true';
+  });
+}
+function node(tag, text, className) {
+  const el = document.createElement(tag);
+  if (text !== undefined) el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+function numeric(value) { return Number.isFinite(value) ? value.toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : '—'; }
+async function refresh() {
+  if (!activeHome) return;
+  say('Lecture des pièces…');
+  rooms = await call('snapshot', activeHome.id, activeHome.generation);
+  renderRooms();
+  updateHistoryCost(); void updateCosts();
+  $('updated').textContent = 'Mis à jour à ' + new Date().toLocaleTimeString('fr-FR');
+  say(rooms.length ? '' : 'Aucune pièce trouvée.');
+  // A cloud reading can be older than what the bridge has pushed since: the live values stay on top.
+  await pullLive();
+  await updateCopy();
+  // The relay setting needs the home (CLASSIC) and the pairing: decided once the home is known.
+  if (!localMode) { await loadAutopilot(); await loadReconcile(); }
+}
+
+/* Real time from the bridge (HomeKit), in both modes, without quota. The main process only says that values
+   changed; the page then asks for those of the home shown and updates the cards in place (never under a
+   setpoint being typed). In cloud mode, the badge (manual / programme) still comes from the last tado° reading. */
+const LIVE_FIELDS = ['online', 'current', 'humidity', 'target', 'power', 'heating', 'lowBattery', 'homekitMode'];
+let livePulling = false, liveAgain = false;
+async function pullLive() {
+  if (!activeHome || activeHome.generation !== 'CLASSIC') { showLive(null); return; }
+  if (livePulling) { liveAgain = true; return; }
+  livePulling = true;
+  try {
+    do {
+      liveAgain = false;
+      let data;
+      try { data = await call('live', activeHome.id); } catch { showLive(null); return; }
+      applyLive(data);
+    } while (liveAgain);
+  } finally { livePulling = false; }
+}
+function applyLive({ source, updatedAt, rooms: values }) {
+  showLive(source, updatedAt);
+  if (!source) return;
+  // Today's charts continue with the same values (history.js).
+  liveHistory(values);
+  for (const patch of values) {
+    const room = rooms.find(r => r.id === patch.id);
+    if (!room) continue;
+    // An offline reading never hides the last cloud values.
+    if (!patch.online && !room.local) continue;
+    const before = room.current;
+    for (const key of LIVE_FIELDS) {
+      if (key in patch && (room.local || !['online', 'homekitMode', 'lowBattery'].includes(key))) room[key] = patch[key];
+    }
+    const card = $('rooms').querySelector(`article[data-room="${room.id}"]`);
+    if (!card) continue;
+    card.querySelector('.temperature').textContent = numeric(room.current) + ' °C';
+    card.querySelector('.details').textContent = detailsText(room);
+    if (room.local) card.querySelector('.badge').textContent = badgeText(room);
+    const input = card.querySelector('input[type="number"]');
+    if (input && document.activeElement !== input && Number.isFinite(room.target)) input.value = String(room.target);
+    if (before !== room.current) {
+      card.classList.add('live-flash');
+      setTimeout(() => card.classList.remove('live-flash'), 1500);
+    }
+  }
+}
+function showLive(source, updatedAt) {
+  const pill = $('sb-live');
+  pill.hidden = !source;
+  if (!source) return;
+  pill.dataset.tone = 'live';
+  pill.textContent = source === 'events' ? 'Temps réel' : 'Quasi temps réel';
+  pill.title = (source === 'events' ? 'Valeurs poussées par le bridge en HomeKit, sans quota tado°.'
+    : 'Valeurs lues sur le bridge en HomeKit toutes les 30 s, sans quota tado°.')
+    + (updatedAt ? ' Dernière valeur reçue à ' + new Date(updatedAt).toLocaleTimeString('fr-FR') + '.' : '');
+}
+
+/* Programme copy for the local mode: offered in cloud mode, for a classic home, once a bridge is paired. */
+async function updateCopy() {
+  const show = !localMode && activeHome?.generation === 'CLASSIC';
+  let status = null;
+  if (show) { try { status = await call('localStatus'); } catch { /* informative only */ } }
+  const visible = !!status?.paired && !status.problem;
+  $('ap-copy').hidden = !visible;
+  if (!visible) return;
+  const home = status.homes.find(h => h.id === activeHome.id);
+  let cost = '';
+  try {
+    const c = await call('estimate', 'copy', [activeHome.id]);
+    cost = ` · coût ${c.atLeast ? 'au moins ' : '≈ '}${c.requests} requête${c.requests > 1 ? 's' : ''}`;
+  } catch { /* informative only */ }
+  $('copy-info').textContent = (home?.copiedAt
+    ? `Copie du ${new Date(home.copiedAt).toLocaleString('fr-FR')} (${home.programmes} pièce${home.programmes > 1 ? 's' : ''})`
+    : 'Aucune copie des programmes') + cost;
+}
+$('copy-schedules').addEventListener('click', () => run(async () => {
+  say('Copie des programmes tado° pour le mode local…');
+  const result = await call('copySchedules', activeHome.id);
+  say(`Programmes copiés pour ${result.rooms} pièce${result.rooms > 1 ? 's' : ''}.`
+    + (result.failed.length ? ` Non copiés : ${result.failed.join(', ')}.` : ''), result.failed.length > 0);
+  await updateCopy();
+}));
+async function loadHomes() {
+  homes = await call('homes');
+  $('homes').replaceChildren(...homes.map(home => {
+    const option = node('option', home.name);
+    option.value = String(home.id);
+    return option;
+  }));
+  activeHome = homes[0] ?? null;
+  $('toolbar').hidden = !activeHome; $('statusbar').hidden = !activeHome;
+  if (!activeHome) { $('rooms').replaceChildren(); say('Aucune maison accessible.'); return; }
+  $('generation').textContent = activeHome.generation === 'LINE_X' ? 'tado° X' : 'Classique';
+  await refresh();
+}
+const HOMEKIT_MODES = { HEAT: 'HomeKit : chauffe', AUTO: 'HomeKit : automatique', OFF: 'HomeKit : arrêt', COOL: 'HomeKit : froid' };
+const badgeText = room => (!room.online ? 'Hors ligne' : room.local ? HOMEKIT_MODES[room.homekitMode] ?? 'HomeKit'
+  : room.manual ? 'Commande manuelle' : 'Programme automatique');
+const detailsText = room => 'Humidité ' + numeric(room.humidity) + ' % · Consigne '
+  + (room.power === 'OFF' ? 'OFF' : numeric(room.target) + ' °C') + (room.heating ? ' · Chauffe en cours' : '');
+function renderRooms() {
+  $('rooms').replaceChildren();
+  for (const room of rooms) {
+    const card = node('article', undefined, 'room');
+    card.dataset.room = String(room.id);
+    card.append(node('h2', room.name || 'Pièce ' + room.id), node('span', badgeText(room), 'badge'),
+      node('p', numeric(room.current) + ' °C', 'temperature'), node('p', detailsText(room), 'details'));
+    if (!room.controllable) {
+      card.append(node('p', 'Lecture seule : pièce hors ligne, type non pris en charge ou capacités manquantes.'));
+      $('rooms').append(card); continue;
+    }
+    const input = node('input');
+    input.type = 'number';
+    input.min = String(room.scale.min); input.max = String(room.scale.max); input.step = String(room.scale.step);
+    input.value = String(Number.isFinite(room.target) ? room.target : room.scale.min);
+    const label = node('label', 'Consigne (°C)'); label.append(input);
+    const mode = node('select');
+    for (const [value, text] of [['NEXT_TIME_BLOCK', 'Prochain créneau'], ['TIMER', 'Pendant 1 heure'], ['MANUAL', 'Jusqu’à annulation']]) {
+      const option = node('option', text); option.value = value; mode.append(option);
+    }
+    const duration = node('label', 'Durée'); duration.append(mode);
+    // Locally, the bridge applies the room's own tado° duration setting: no choice to offer.
+    duration.hidden = !!room.local;
+    const buttons = node('div', undefined, 'buttons');
+    const actions = [['Appliquer', 'set', 'ON'], ['Éteindre', 'set', 'OFF']];
+    if (!room.local) actions.push(['Programme', 'resume', null]);
+    else if (room.resume) actions.push([room.program ? 'Programme' : 'Automatique', 'resume', null]);
+    if (room.local && room.lowBattery) card.append(node('p', 'Pile faible.', 'battery'));
+    if (room.local) {
+      card.append(node('p', room.program
+        ? 'Programme : ' + (room.program.power === 'OFF' ? 'éteint' : numeric(room.program.celsius) + ' °C')
+          + ' jusqu’à ' + (room.program.until === '00:00' ? 'minuit' : room.program.until)
+        : 'Pas de copie du programme pour cette pièce.', 'details'));
+    }
+    for (const [title, action, power] of actions) {
+      const button = node('button', title, title === 'Appliquer' ? 'primary' : undefined);
+      button.addEventListener('click', () => run(async () => {
+        if (power === 'ON' && !input.reportValidity()) return;
+        const result = await call('command', activeHome.id, activeHome.generation, room.id,
+          { action, power, temperature: input.valueAsNumber, mode: mode.value, seconds: 3600 });
+        if (result.cancelled) { say('Commande annulée.'); return; }
+        say('Commande envoyée. Actualisez pour vérifier son application.');
+        // Deliberately separate command acknowledgement from a potentially failing read.
+      }));
+      buttons.append(button);
+    }
+    card.append(label, duration, buttons);
+    $('rooms').append(card);
+  }
+  lock();
+}
+const METHOD_KEY = 'tadomngr.loginMethod';
+const loginMethod = () => {
+  const value = document.querySelector('input[name="method"]:checked')?.value;
+  return ['web', 'local'].includes(value) ? value : 'device';
+};
+// Only the choice of method is remembered; never a token or an account detail.
+if (['web', 'local'].includes(localStorage.getItem(METHOD_KEY))) {
+  document.querySelector(`input[name="method"][value="${localStorage.getItem(METHOD_KEY)}"]`).checked = true;
+}
+document.querySelectorAll('input[name="method"]').forEach(input =>
+  input.addEventListener('change', () => localStorage.setItem(METHOD_KEY, loginMethod())));
+
+async function deviceLogin() {
+  say('Demande d’un code à tado°…');
+  const info = await call('deviceStart');
+  $('device-code').textContent = info.userCode;
+  $('device-url').textContent = info.verificationUri.replace(/^https:\/\//, '');
+  $('device-expiry').textContent = 'Le code expire dans ' + Math.round(info.expiresIn / 60) + ' min.';
+  $('device-panel').hidden = false; $('login-method').hidden = true;
+  say('En attente de votre validation sur tado°…');
+  try { return await call('deviceWait', $('remember').checked); }
+  finally { $('device-panel').hidden = true; $('login-method').hidden = false; }
+}
+function connected(session) {
+  localMode = session.method === 'local';
+  autopilotOpened = false;
+  $('auth-method').textContent = localMode ? (session.outage ? 'Local (HomeKit) · relais coupure' : 'Local (HomeKit)')
+    : session.method === 'web' ? 'Connexion web (déconseillée)' : 'Code d’appareil';
+  $('refresh-cost').hidden = localMode;
+  $('ap-enabled-label').hidden = !localMode;
+  void loadAutopilot();
+  void updateBanner();
+  $('login').hidden = true; $('logout').hidden = false; $('welcome').hidden = true;
+}
+$('login').addEventListener('click', () => run(async () => {
+  if (loginMethod() === 'local') { await openLocal(); return; }
+  let session;
+  if (loginMethod() === 'device') session = await deviceLogin();
+  else { say('Connectez-vous dans la fenêtre tado°…'); session = await call('login', $('remember').checked); }
+  connected(session);
+  await loadHomes();
+}));
+
+/* Local (HomeKit) mode: pairing, then the same room view. The bridge's address and keys stay in the
+   main process; this page only sees an opaque bridge id and display names. */
+let bridges = [];
+/* The bridge set-up block lives on the login screen (local login) and, in cloud mode, in the local-mode panel. */
+function mountLocal(inCloud) {
+  const target = inCloud ? $('ap-bridge-slot') : $('local-panel-home');
+  if ($('local-panel').parentElement !== target) target.append($('local-panel'));
+  $('local-close').hidden = inCloud;
+  // In cloud mode the room names come with the pairing, from the session already open.
+  $('local-names-hint').hidden = inCloud;
+  $('local-start').textContent = inCloud ? 'Passer en mode local maintenant' : 'Utiliser le mode local';
+  $('local-start').title = inCloud ? 'Déconnecte la session tado° et pilote le bridge en HomeKit' : '';
+}
+async function openLocal() {
+  mountLocal(false);
+  $('login-method').hidden = true;
+  renderLocal(await call('localStatus'));
+  say('');
+}
+// Refreshes the bridge block where it is shown.
+async function refreshLocal() {
+  if ($('local-panel').parentElement === $('ap-bridge-slot')) { await loadAutopilot(); await updateCopy(); }
+  else await openLocal();
+}
+function renderLocal(status) {
+  $('local-panel').hidden = false;
+  $('local-pair').hidden = status.paired; $('local-ready').hidden = !status.paired;
+  let text;
+  if (status.problem) text = messages[status.problem] || 'Appairage enregistré inutilisable.';
+  else if (!status.available) text = messages.LOCAL_STORAGE_UNAVAILABLE;
+  else if (!status.paired) text = 'Aucun bridge appairé. Recherchez-le, puis saisissez son code HomeKit.';
+  else {
+    const rooms = status.homes.reduce((n, h) => n + h.rooms, 0);
+    text = `Bridge appairé : ${status.bridge}. `
+      + (status.mappedAt ? `${rooms} pièce${rooms > 1 ? 's' : ''} connue${rooms > 1 ? 's' : ''} depuis tado° (relevé du `
+        + new Date(status.mappedAt).toLocaleString('fr-FR') + ').'
+        : 'Noms des pièces inconnus : connectez-vous une fois à tado° pour les récupérer.');
+  }
+  if (status.problem) { $('local-pair').hidden = true; $('local-ready').hidden = false; $('local-start').hidden = true; }
+  else $('local-start').hidden = false;
+  $('local-state').textContent = text;
+}
+function closeLocal() { $('local-panel').hidden = true; $('login-method').hidden = false; }
+$('local-close').addEventListener('click', closeLocal);
+$('local-discover').addEventListener('click', () => run(async () => {
+  say('Recherche des accessoires HomeKit sur le réseau local (quelques secondes)…');
+  bridges = await call('localDiscover');
+  $('local-bridges').replaceChildren(...bridges.map(b => {
+    const option = node('option', `${b.name || b.id}${b.model ? ' · ' + b.model : ''}${b.availableToPair ? '' : ' (déjà appairé)'}`);
+    option.value = b.id;
+    return option;
+  }));
+  say(bridges.length ? '' : 'Aucun accessoire HomeKit trouvé. Essayez l’adresse manuelle.');
+}));
+$('local-do-pair').addEventListener('click', () => run(async () => {
+  if (!$('local-pin').reportValidity()) return;
+  const manual = $('local-manual').open && $('local-address').value.trim();
+  const target = manual ? { address: $('local-address').value.trim(), port: $('local-port').valueAsNumber }
+    : $('local-bridges').value;
+  if (!target) { say('Choisissez un bridge ou saisissez son adresse.', true); return; }
+  say('Appairage en cours…');
+  const result = await call('localPair', target, $('local-pin').value);
+  $('local-pin').value = '';
+  if (result.cancelled) { say('Appairage annulé.'); return; }
+  await refreshLocal();
+  say(localMode || $('local-panel').parentElement !== $('ap-bridge-slot') ? 'Bridge appairé.'
+    : 'Bridge appairé. Copiez maintenant les programmes, puis activez le relais si vous le souhaitez.');
+}));
+$('local-start').addEventListener('click', () => run(async () => {
+  say('Connexion au bridge…');
+  const fromLogin = $('local-panel').parentElement !== $('ap-bridge-slot');
+  connected(await call('localStart'));
+  if (fromLogin) closeLocal();
+  await loadHomes();
+}));
+$('local-forget').addEventListener('click', () => run(async () => {
+  const result = await call('localForget');
+  if (result.cancelled) return;
+  await refreshLocal();
+  say(result.removedOnBridge ? 'Appairage supprimé, le bridge est libéré.'
+    : 'Appairage oublié par Tado° Manager, mais le bridge n’a pas pu être prévenu : réinitialisez-le pour le libérer.', !result.removedOnBridge);
+}));
+// Cancelling clears the pending session in the main process; the waiting login then ends as cancelled.
+$('device-cancel').addEventListener('click', () => { void window.tado.logout(); });
+function signedOut() {
+  mountLocal(false); $('local-panel').hidden = true;
+  homes = []; rooms = []; activeHome = null; resetHistory(); showView(false); $('auth-method').textContent = '';
+  showLive(null);
+  localMode = false; $('refresh-cost').hidden = false; $('autopilot').hidden = true;
+  $('reconcile').hidden = true; void updateBanner();
+  $('login').hidden = false; $('logout').hidden = true; $('welcome').hidden = false;
+  $('toolbar').hidden = true; $('statusbar').hidden = true; $('quota').hidden = true; $('rooms').replaceChildren();
+}
+$('logout').addEventListener('click', () => run(async () => {
+  await call('logout');
+  signedOut(); say('Session locale effacée.');
+}));
+$('homes').addEventListener('change', () => run(async () => {
+  activeHome = homes.find(home => home.id === Number($('homes').value)) ?? null;
+  $('rooms').replaceChildren(); resetHistory();
+  $('generation').textContent = activeHome?.generation === 'LINE_X' ? 'tado° X' : 'Classique';
+  await refresh();
+  if (!$('history').hidden) await loadHistory();
+}));
+$('refresh').addEventListener('click', () => run(async () => {
+  if ($('history').hidden) await refresh();
+  else { resetHistory(); await loadHistory(); }
+}));
+
+/* Local autopilot panel. Nothing here decides anything: the main process runs the autopilot and keeps
+   its settings; this only shows them, the journal, and sends a closed set of setting changes. */
+const REASON_NAMES = { programme: 'programme', absence: 'absence', fenetre: 'fenêtre ouverte', 'hors-gel': 'hors-gel', manuel: 'à la main' };
+// One line that says who drives the heating right now, shown on the panel's title.
+function autopilotState(state) {
+  const { settings } = state;
+  if (state.outage) return ['local', state.driving ? 'Coupure internet · Tado° Manager pilote' : 'Coupure internet · pilotage arrêté'];
+  if (localMode) return ['local', state.driving ? 'Mode local · pilotage automatique' : 'Mode local · pilotage à la main'];
+  return settings.failover ? ['cloud', 'Cloud tado° · relais prêt'] : ['', 'Cloud tado° · relais désactivé'];
+}
+function journalLine(e) {
+  const item = node('li');
+  const at = new Date(e.at);
+  const time = node('time', at.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
+  time.dateTime = at.toISOString();
+  item.append(time, node('span', `${e.name || 'Pièce ' + e.room} → `
+    + (e.power === 'OFF' ? 'éteint' : Number.isFinite(e.celsius) ? numeric(e.celsius) + ' °C' : 'automatique')
+    + ` · ${REASON_NAMES[e.reason] ?? e.reason}` + (e.ok ? '' : ` · échec : ${messages[e.error] || e.error}`)));
+  if (!e.ok) item.className = 'failed';
+  return item;
+}
+// State of the local mode, on the panel's title and in the status bar (null: not offered for this home).
+function showLocalState(tone, label) {
+  for (const id of ['ap-state', 'sb-local']) {
+    const pill = $(id);
+    pill.hidden = tone === null;
+    pill.textContent = label ?? '';
+    if (tone) pill.dataset.tone = tone; else delete pill.dataset.tone;
+  }
+  $('sb-local').title = tone === null ? '' : 'Mode local (HomeKit) : ' + label;
+}
+let autopilotOpened = false;
+function renderAutopilot(state) {
+  const { settings } = state;
+  $('ap-failover').checked = settings.failover;
+  $('ap-enabled').checked = settings.enabled;
+  $('ap-away').checked = settings.away; $('ap-window').checked = settings.openWindow;
+  if (document.activeElement !== $('ap-away-celsius')) $('ap-away-celsius').value = String(settings.awayCelsius);
+  // Away and open window apply whenever the autopilot may drive: chosen local mode or a cut with relay on.
+  const usable = localMode ? settings.enabled || state.driving : settings.failover;
+  for (const id of ['ap-away', 'ap-away-celsius', 'ap-window']) $(id).dataset.blocked = String(!usable);
+  $('ap-rules-hint').textContent = localMode
+    ? (usable ? 'Une commande faite à la main reste en place jusqu’au créneau suivant. Hors-gel toujours actif : une pièce éteinte sous 5 °C est chauffée à 7 °C.'
+      : 'Cochez « Appliquer les programmes… » pour que l’absence et la fenêtre ouverte s’appliquent.')
+    : (usable ? 'Ces règles s’appliquent pendant une coupure, avec les programmes copiés. Hors-gel toujours actif.'
+      : 'Activez le relais pour que ces règles servent pendant une coupure.');
+  showLocalState(...autopilotState(state));
+  // Open by default where it matters (local mode, cut); the user's own choice is kept afterwards.
+  if (!autopilotOpened) { $('autopilot').open = localMode || !!state.outage; autopilotOpened = true; }
+  const time = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  $('ap-status').textContent = [
+    state.running ? (state.lastRun ? `Dernier passage à ${time(state.lastRun)}` : 'Premier passage en cours') : 'Pilotage local à l’arrêt (mode cloud)',
+    state.error ? `erreur : ${messages[state.error] || state.error}` : '',
+    state.windows?.length ? `${state.windows.length} fenêtre${state.windows.length > 1 ? 's' : ''} ouverte${state.windows.length > 1 ? 's' : ''} détectée${state.windows.length > 1 ? 's' : ''}` : '',
+    state.journal?.length ? `${state.journal.length} action${state.journal.length > 1 ? 's' : ''} récente${state.journal.length > 1 ? 's' : ''}` : '',
+  ].filter(Boolean).join(' · ');
+  $('ap-journal').replaceChildren(...(state.journal ?? []).map(journalLine));
+  if (!state.journal?.length) $('ap-journal').append(node('li', 'Aucune action locale pour l’instant.', 'empty'));
+  lock();
+}
+async function loadAutopilot() {
+  // Local mode: driving settings and activity. Cloud mode, classic home: the whole local-mode set-up
+  // (bridge pairing, programme copy, relay), the settings only once a bridge is paired.
+  const show = localMode || activeHome?.generation === 'CLASSIC';
+  $('autopilot').hidden = !show;
+  if (!show) { showLocalState(null); return; }
+  let paired = localMode;
+  $('ap-bridge').hidden = localMode;
+  if (!localMode) {
+    mountLocal(true);
+    try {
+      const status = await call('localStatus');
+      renderLocal(status);
+      paired = status.paired && !status.problem;
+    } catch { paired = false; }
+  }
+  for (const id of ['ap-relay', 'ap-rules', 'ap-activity']) $(id).hidden = !paired;
+  if (!paired) {
+    showLocalState('', 'Aucun bridge appairé');
+    lock();
+    return;
+  }
+  try { renderAutopilot(await call('autopilot')); } catch { /* informative only */ }
+  try { $('ap-autostart').checked = (await call('background')).autostart; } catch { /* informative only */ }
+}
+function setAutopilot(patch) {
+  run(async () => {
+    const state = await call('autopilotSet', patch);
+    if (state.cancelled) say('Pilotage automatique non activé.');
+    renderAutopilot({ ...state, journal: (await call('autopilot')).journal });
+  });
+}
+$('ap-enabled').addEventListener('change', () => setAutopilot({ enabled: $('ap-enabled').checked }));
+$('ap-autostart').addEventListener('change', () => run(async () => {
+  const { autostart } = await call('backgroundSet', $('ap-autostart').checked);
+  $('ap-autostart').checked = autostart;
+  say(autostart ? 'Tado° Manager démarrera en arrière-plan à l’ouverture de session (icône dans la barre).' : 'Démarrage automatique désactivé.');
+}));
+$('ap-failover').addEventListener('change', () => setAutopilot({ failover: $('ap-failover').checked }));
+$('ap-away').addEventListener('change', () => setAutopilot({ away: $('ap-away').checked }));
+$('ap-window').addEventListener('change', () => setAutopilot({ openWindow: $('ap-window').checked }));
+$('ap-away-celsius').addEventListener('change', () => {
+  if ($('ap-away-celsius').reportValidity()) setAutopilot({ awayCelsius: $('ap-away-celsius').valueAsNumber });
+});
+// In local mode nothing costs quota: the room view and the journal follow the autopilot every minute.
+setInterval(() => {
+  if (!localMode || busy || !activeHome) return;
+  void loadAutopilot();
+  // Never redraw the cards under a setpoint being typed.
+  if ($('history').hidden && !$('rooms').contains(document.activeElement)) run(refresh);
+}, 60000);
+
+/* Internet cut and return. The main process switches modes; this page follows its notices. */
+async function updateBanner() {
+  let state = null;
+  try { state = await call('connectivity'); } catch { /* informative only */ }
+  const banner = $('outage-banner');
+  banner.textContent = state?.outage
+      ? 'Internet coupé depuis ' + new Date(state.outage.since).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+        + ' : Tado° Manager pilote le chauffage en local. Le cloud reprendra la main au retour de la connexion.'
+      : '';
+  banner.hidden = !banner.textContent;
+}
+window.tado.onEvent(type => {
+  if (type === 'live') { void pullLive(); return; }
+  if (type === 'outage') {
+    run(async () => {
+      connected({ method: 'local', outage: true });
+      await loadHomes();
+      say('Internet coupé : passage en mode local.', true);
+    });
+  } else if (type === 'online') {
+    run(async () => {
+      const session = await call('status');
+      delete $('outage-banner').dataset.login;
+      connected(session);
+      await loadHomes();
+      say('Internet est revenu : mode cloud rétabli.');
+    });
+  } else if (type === 'online-login') {
+    // Tado° Manager drove the heating without a tado° session: back on the cloud, signing in shows the reconciliation.
+    signedOut();
+    say('Internet est revenu : le cloud tado° reprend la main. Connectez-vous pour réconcilier les changements faits hors ligne.');
+  }
+});
+
+/* Reconciliation: what Tado° Manager changed locally while the cloud was out of reach, room by room. The cloud is the
+   reference: for each room, either give it back to the tado° programme (a confirmed cloud command), or leave it. */
+let reconcileItems = [];
+async function loadReconcile() {
+  let data;
+  try { data = await call('reconcile'); } catch { return; }
+  reconcileItems = data.rooms ?? [];
+  $('reconcile').hidden = !reconcileItems.length;
+  if (!reconcileItems.length) return;
+  const when = t => new Date(t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+  $('reconcile-intro').textContent = (data.cause === 'outage' ? 'Pendant la coupure internet' : 'Pendant le mode local')
+    + ` (du ${when(data.since)}${data.until ? ' au ' + when(data.until) : ''}), Tado° Manager a modifié ${reconcileItems.length} pièce${reconcileItems.length > 1 ? 's' : ''}. `
+    + 'Le cloud tado° est de nouveau la référence. Pour chaque pièce, rendez la main au programme tado° '
+    + '(une commande, avec confirmation) ou gardez la consigne actuelle : tado° la remplacera de toute façon au créneau suivant.';
+  $('reconcile-rooms').replaceChildren(...reconcileItems.map(item => {
+    const li = node('li');
+    const last = item.last;
+    const choices = node('div', '', 'choices');
+    li.append(node('span', item.name || 'Pièce ' + item.room, 'rec-room'),
+      node('span', 'Dernière consigne locale : '
+        + (last.power === 'OFF' ? 'éteint' : Number.isFinite(last.celsius) ? numeric(last.celsius) + ' °C' : 'automatique')
+        + ` (${REASON_NAMES[last.reason] ?? last.reason}, ${when(last.at)}) · ${item.count} changement${item.count > 1 ? 's' : ''}`
+        + (item.failed ? ` dont ${item.failed} non confirmé${item.failed > 1 ? 's' : ''}` : ''), 'rec-detail'), choices);
+    const cloudRoom = activeHome && item.home === activeHome.id ? rooms.find(r => r.id === item.room && r.controllable) : null;
+    const done = text => { li.className = 'done'; choices.replaceChildren(node('span', text)); finish(); };
+    if (cloudRoom) {
+      const back = node('button', 'Rendre la main au programme tado°', 'primary');
+      back.addEventListener('click', () => run(async () => {
+        const result = await call('command', activeHome.id, activeHome.generation, item.room, { action: 'resume' });
+        if (!result.cancelled) done('Programme tado° rétabli');
+      }));
+      choices.append(back);
+    } else choices.append(node('span', 'Pièce absente de la maison affichée', 'hint'));
+    const keep = node('button', 'Laisser tel quel');
+    keep.addEventListener('click', () => done('Laissé tel quel'));
+    choices.append(keep);
+    return li;
+  }));
+  lock();
+}
+function finish() {
+  if ([...$('reconcile-rooms').children].every(li => li.className === 'done')) {
+    run(async () => { await call('reconcileDone'); $('reconcile').hidden = true; say('Réconciliation terminée.'); });
+  }
+}
+$('reconcile-done').addEventListener('click', () => run(async () => {
+  await call('reconcileDone'); $('reconcile').hidden = true; say('Réconciliation terminée.');
+}));
+
+/* About: name, version (from package.json, via the main process) and credit. Usable at any time. */
+$('about-open').addEventListener('click', async () => {
+  try {
+    const info = await call('about');
+    $('about-version').textContent = 'Version ' + info.version;
+    $('about-credit').textContent = info.credit;
+  } catch { /* the static text stays */ }
+  $('about').showModal();
+});
+
+// At launch: with the relay on and the tado° server unreachable, Tado° Manager starts in local mode by itself.
+run(async () => {
+  // "Stay signed in" needs the system keyring, like the bridge pairing.
+  try {
+    if (!(await call('localStatus')).available) {
+      $('remember').checked = false; $('remember').disabled = true; $('remember').dataset.blocked = 'true';
+      $('remember-hint').textContent = 'Indisponible : aucun trousseau système (Secret Service / KWallet) n’est accessible.';
+    }
+  } catch { /* informative only */ }
+  const session = await call('startup');
+  if (session.bridgeUnreachable) say('Internet et bridge injoignables : aucun pilotage possible pour l’instant.', true);
+  if (session.expired) say('La session tado° gardée sur cet ordinateur a expiré : reconnectez-vous.', true);
+  if (!session.connected) return;
+  connected(session);
+  $('welcome').hidden = true;
+  if (session.offline) { say('Session tado° restaurée, mais tado° est injoignable pour l’instant.', true); return; }
+  await loadHomes();
+  if (session.outage) say('Internet injoignable au démarrage : Tado° Manager pilote en local.', true);
+});
+setInterval(() => { void updateBanner(); }, 60000);
