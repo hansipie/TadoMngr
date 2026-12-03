@@ -354,7 +354,7 @@ async function login() {
 
 /* Budget check before an operation that reaches the API. Throws when the quota cannot cover it.
    A read that would eat into the share reserved for heating commands needs an explicit yes. */
-const KIND = { homes: 'connexion', snapshot: 'pieces', history: 'historique', command: 'commandes', homeAction: 'commandes', copy: 'autres' };
+const KIND = { homes: 'connexion', snapshot: 'pieces', history: 'historique', command: 'commandes', homeAction: 'commandes', identify: 'commandes', copy: 'autres' };
 // The home (and room) a confirmation is about, by name: « Maison : Chez nous · pièce : Salon ».
 const where = ({ home, room }) => `Maison : ${home}` + (room ? ` · pièce : ${room}` : '');
 // What the confirmation of a home-wide action says.
@@ -367,7 +367,7 @@ const HOME_ACTION_TEXT = {
 };
 async function budget(action, args) {
   const cost = client.cost(action, args);
-  const verdict = quota.check(cost, { command: ['command', 'homeAction'].includes(action) });
+  const verdict = quota.check(cost, { command: ['command', 'homeAction', 'identify'].includes(action) });
   if (!verdict.reserve) return;
   const { remaining, reserve } = quota.status();
   const result = await dialog.showMessageBox(mainWindow, {
@@ -522,7 +522,7 @@ async function dispatch(action, args) {
   }
   quota.begin(KIND[action]);
   try {
-    if (Object.hasOwn(KIND, action) && !['command', 'homeAction'].includes(action)) await budget(action, args);
+    if (Object.hasOwn(KIND, action) && !['command', 'homeAction', 'identify'].includes(action)) await budget(action, args);
     if (action === 'homes') return await client.homes();
     if (action === 'copy') {
       // Copy of the programmes for the local mode; the room map is refreshed first so the copy has a home.
@@ -572,6 +572,13 @@ async function dispatch(action, args) {
       // The client revalidates the session, room, capabilities, duration and payload.
       await client.command(home, generation, room, command);
       return { applied: true };
+    }
+    if (action === 'identify') {
+      // Blinking a device changes nothing in the installation: no confirmation, but the quota is checked.
+      const [home, generation, serial] = args;
+      if (!Number.isSafeInteger(home) || !['CLASSIC', 'LINE_X'].includes(generation)) throw new ProtocolError('INVALID_DEVICE');
+      await budget('identify', args);
+      return await client.identify(home, generation, serial);
     }
     if (action === 'homeAction') {
       const [home, generation, kind] = args;

@@ -32,7 +32,7 @@ try {
   assert.equal(result.loginVisible, true);
   assert.equal(result.nodeAvailable, false);
   assert.deepEqual(result.bridge, ['about', 'autopilot', 'autopilotSet', 'background', 'backgroundSet', 'command', 'connectivity', 'copySchedules', 'deviceStart', 'deviceWait', 'estimate', 'featureRead', 'featureWrite',
-    'history', 'homeAction', 'homes', 'live', 'localDiscover', 'localForget', 'localPair', 'localStart', 'localStatus', 'login', 'logout', 'onEvent', 'quota',
+    'history', 'homeAction', 'homes', 'identify', 'live', 'localDiscover', 'localForget', 'localPair', 'localStart', 'localStatus', 'login', 'logout', 'onEvent', 'quota',
     'reconcile', 'reconcileDone', 'setReserve', 'snapshot', 'startup', 'status']);
   assert.equal(result.aboutButton, 'À propos');
   assert.equal(result.about.value.name, 'Tado° Manager');

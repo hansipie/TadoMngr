@@ -330,7 +330,7 @@ test('classic snapshots list each room\'s devices from the zones, without anothe
   zones[0].devices = [
     { deviceType: 'VA02', serialNo: 'VA1234567890', currentFwVersion: '57.4', batteryState: 'LOW',
       connectionState: { value: false, timestamp: '2030-01-01T09:00:00Z' }, duties: ['ZONE_LEADER', 'ZONE_DRIVER'],
-      childLockEnabled: true, mountingState: { value: 'CALIBRATED' } },
+      childLockEnabled: true, mountingState: { value: 'CALIBRATED' }, characteristics: { capabilities: ['INSIDE_TEMPERATURE_MEASUREMENT', 'IDENTIFY'] } },
     { deviceType: 'RU02', serialNo: 'RU0987654321', batteryState: 'NORMAL', connectionState: { value: true }, duties: ['ZONE_UI'] },
     { deviceType: 'VA02', serialNo: 'not a serial', duties: [] },
   ];
@@ -339,10 +339,23 @@ test('classic snapshots list each room\'s devices from the zones, without anothe
   assert.equal(f.requests.length, 4);
   assert.deepEqual(room.devices, [
     { serial: 'VA1234567890', type: 'VA02', firmware: '57.4', battery: 'LOW', connected: false,
-      lastSeen: Date.parse('2030-01-01T09:00:00Z'), leader: true, ui: false, childLock: true, mounted: 'CALIBRATED' },
+      lastSeen: Date.parse('2030-01-01T09:00:00Z'), leader: true, ui: false, childLock: true, mounted: 'CALIBRATED', identify: true },
     { serial: 'RU0987654321', type: 'RU02', firmware: null, battery: 'NORMAL', connected: true,
-      lastSeen: null, leader: false, ui: true, childLock: null, mounted: null },
+      lastSeen: null, leader: false, ui: true, childLock: null, mounted: null, identify: false },
   ]);
+  // Blink: only a listed device that can identify itself, one POST without body.
+  f.respond(null, 204);
+  assert.deepEqual(await f.client.identify(42, 'CLASSIC', 'VA1234567890'), { identified: true });
+  const request = f.requests.at(-1);
+  assert.equal(request.method, 'POST');
+  assert.equal(request.url, 'https://my.tado.com/api/v2/devices/VA1234567890/identify');
+  assert.equal(request.body, undefined);
+  const count = f.requests.length;
+  await rejectsCode(f.client.identify(42, 'CLASSIC', 'RU0987654321'), 'UNSUPPORTED_DEVICE_ACTION');
+  await rejectsCode(f.client.identify(42, 'CLASSIC', 'VA0000000000'), 'DEVICE_NOT_ALLOWED');
+  await rejectsCode(f.client.identify(42, 'CLASSIC', '../me'), 'INVALID_DEVICE');
+  await rejectsCode(f.client.identify(43, 'CLASSIC', 'VA1234567890'), 'HOME_NOT_ALLOWED');
+  assert.equal(f.requests.length, count);
 });
 
 test('home actions validate before sending and never replay', async () => {
