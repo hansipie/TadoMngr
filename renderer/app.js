@@ -164,7 +164,10 @@ function applyLive({ source, updatedAt, rooms: values }) {
     if (!card) continue;
     showState(card, room);
     // Never under a form being filled in: an open card keeps what the user set.
-    if (card.knob && !card.classList.contains('flipped') && Number.isFinite(room.target)) card.knob.value = room.target;
+    if (card.knob && !card.classList.contains('flipped')) {
+      if (room.power === 'OFF') card.knob.value = 'OFF';
+      else if (Number.isFinite(room.target)) card.knob.value = room.target;
+    }
     if (before !== room.current) {
       card.classList.add('live-flash');
       setTimeout(() => card.classList.remove('live-flash'), 1500);
@@ -312,13 +315,14 @@ function acknowledged(room, action, power, celsius) {
   return true;
 }
 
-/* Setpoint knob (potentiometer): a 270° dial, from the room's minimum (bottom left) to its maximum (bottom right).
-   Turned by dragging around it or with the wheel, in 0.5 °C notches; the arrow keys move by the room's own step, Page Up /
-   Page Down by 1 °C, Home / End to the bounds, Enter validates the form. The arc takes the colour of the setpoint, as
-   the cards do for the temperature. Exposed as a slider to assistive technologies. */
+/* Setpoint knob (potentiometer): a 270° dial. Its first notch, bottom left, is OFF (the room switched off); a small gap
+   follows, then the room's minimum, which attracts the pointer, up to its maximum, bottom right. Turned by dragging
+   around it or with the wheel, in 0.5 °C notches; the arrow keys move by the room's own step, Page Up / Page Down by 1 °C,
+   going down from the minimum reaches OFF; Home is OFF, End the maximum, Enter validates the form. The arc takes the
+   colour of the setpoint, as the cards do for the temperature. Exposed as a slider to assistive technologies. */
 // Shared with history.js (loaded after this file): declared here only.
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const KNOB_SWEEP = 270, KNOB_NOTCH = 0.5;
+const KNOB_OFF = -135, KNOB_MIN = -112, KNOB_MAX = 135, KNOB_NOTCH = 0.5, KNOB_MAGNET = 9; // angles in degrees
 function svgNode(tag, attributes) {
   const el = document.createElementNS(SVG_NS, tag);
   for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, String(value));
@@ -326,9 +330,9 @@ function svgNode(tag, attributes) {
 }
 // Point of the dial at an angle in degrees, 0 at the top, clockwise.
 const dialPoint = (angle, r) => [60 + r * Math.sin(angle * Math.PI / 180), 60 - r * Math.cos(angle * Math.PI / 180)];
-function arcPath(r) {
-  const [x0, y0] = dialPoint(-KNOB_SWEEP / 2, r), [x1, y1] = dialPoint(KNOB_SWEEP / 2, r);
-  return `M ${x0} ${y0} A ${r} ${r} 0 1 1 ${x1} ${y1}`;
+function arcPath(r, from, to) {
+  const [x0, y0] = dialPoint(from, r), [x1, y1] = dialPoint(to, r);
+  return `M ${x0} ${y0} A ${r} ${r} 0 ${to - from > 180 ? 1 : 0} 1 ${x1} ${y1}`;
 }
 function createKnob({ min, max, step, value, label, onEnter }) {
   const decimals = Math.max(0, (String(step).split('.')[1] ?? '').length);
@@ -340,40 +344,61 @@ function createKnob({ min, max, step, value, label, onEnter }) {
   knob.setAttribute('aria-label', label);
   knob.setAttribute('aria-valuemin', String(min)); knob.setAttribute('aria-valuemax', String(max));
   const svg = svgNode('svg', { viewBox: '0 0 120 120', 'aria-hidden': 'true' });
-  svg.append(svgNode('path', { d: arcPath(50), class: 'knob-track', pathLength: 100 }));
-  const fill = svgNode('path', { d: arcPath(50), class: 'knob-fill', pathLength: 100 });
+  const offMark = svgNode('circle', { cx: dialPoint(KNOB_OFF, 50)[0], cy: dialPoint(KNOB_OFF, 50)[1], r: 5.5, class: 'knob-off' });
+  svg.append(offMark, svgNode('path', { d: arcPath(50, KNOB_MIN, KNOB_MAX), class: 'knob-track', pathLength: 100 }));
+  const fill = svgNode('path', { d: arcPath(50, KNOB_MIN, KNOB_MAX), class: 'knob-fill', pathLength: 100 });
   const body = svgNode('circle', { cx: 60, cy: 60, r: 36, class: 'knob-body' });
   const pointer = svgNode('g', { class: 'knob-pointer' });
   pointer.append(svgNode('circle', { cx: 60, cy: 31, r: 3.6 }));
   svg.append(fill, body, pointer);
   const reading = node('span', undefined, 'knob-reading');
   const number = node('span', '', 'knob-number');
-  reading.append(number, node('span', '°C', 'knob-unit'));
-  const bounds = node('span', undefined, 'knob-bounds');
-  bounds.append(node('span', numeric(min)), node('span', numeric(max)));
-  knob.append(svg, reading, bounds);
+  const unit = node('span', '°C', 'knob-unit');
+  reading.append(number, unit);
+  // Labels around the dial, at their own angle: OFF, the minimum, the maximum.
+  const bounds = [[KNOB_OFF, 'OFF', 'knob-label-off'], [KNOB_MIN, numeric(min)], [KNOB_MAX, numeric(max)]].map(([angle, text, className]) => {
+    const tag = node('span', text, 'knob-label' + (className ? ' ' + className : ''));
+    const [x, y] = dialPoint(angle, 67);
+    tag.style.setProperty('--x', `${x / 1.2}%`); tag.style.setProperty('--y', `${y / 1.2}%`);
+    return tag;
+  });
+  knob.append(svg, reading, ...bounds);
 
-  let current = clamp(value);
+  let off = value === 'OFF', current = off ? min : clamp(value);
   const show = () => {
-    const ratio = (current - min) / (max - min);
+    const ratio = off ? 0 : (current - min) / (max - min);
     fill.setAttribute('stroke-dasharray', `${ratio * 100} 100`);
+    knob.classList.toggle('off', off);
     const tone = toneOf(current);
-    if (tone) knob.style.setProperty('--knob-tone', `rgb(${tone})`);
-    pointer.setAttribute('transform', `rotate(${-KNOB_SWEEP / 2 + ratio * KNOB_SWEEP} 60 60)`);
-    number.textContent = numeric(current);
+    // OFF: the pointer and its notch turn grey, like the card of a room switched off.
+    if (off) knob.style.setProperty('--knob-tone', '#566364');
+    else if (tone) knob.style.setProperty('--knob-tone', `rgb(${tone})`);
+    pointer.setAttribute('transform', `rotate(${off ? KNOB_OFF : KNOB_MIN + ratio * (KNOB_MAX - KNOB_MIN)} 60 60)`);
+    number.textContent = off ? 'OFF' : numeric(current);
+    unit.hidden = off;
     knob.setAttribute('aria-valuenow', String(current));
-    knob.setAttribute('aria-valuetext', numeric(current) + ' °C');
+    knob.setAttribute('aria-valuetext', off ? 'Éteint' : numeric(current) + ' °C');
   };
-  const set = v => { current = clamp(v); show(); };
+  const set = v => { off = v === 'OFF'; if (!off) current = clamp(v); show(); };
+  // One move down from the minimum is OFF; one move up from OFF is the minimum.
+  const shift = (by, notch) => {
+    if (off) { if (by > 0) set(min); return; }
+    if (by < 0 && current <= min) { set('OFF'); return; }
+    set(snap(current + by, notch));
+  };
   const disabled = () => knob.getAttribute('aria-disabled') === 'true';
 
-  // Dragging: the value follows the angle of the pointer around the centre; the gap at the bottom clamps to the nearer end.
+  // Dragging: the value follows the angle of the pointer around the centre. Before the middle of the gap it is OFF; just
+  // past the gap, the minimum holds the pointer (magnet); the opening at the bottom clamps to the nearer end.
   const fromPointer = event => {
     const box = svg.getBoundingClientRect();
     const dx = event.clientX - (box.left + box.width / 2), dy = event.clientY - (box.top + box.height / 2);
     let angle = Math.atan2(dx, -dy) * 180 / Math.PI;
-    if (Math.abs(angle) > KNOB_SWEEP / 2) angle = Math.sign(angle) * KNOB_SWEEP / 2;
-    set(snap(min + (angle + KNOB_SWEEP / 2) / KNOB_SWEEP * (max - min), KNOB_NOTCH));
+    if (angle > KNOB_MAX + (180 - KNOB_MAX) / 2 || angle < KNOB_OFF) angle = angle > 0 ? KNOB_MAX : KNOB_OFF;
+    else if (angle > KNOB_MAX) angle = KNOB_MAX;
+    if (angle < (KNOB_OFF + KNOB_MIN) / 2) set('OFF');
+    else if (angle < KNOB_MIN + KNOB_MAGNET) set(min);
+    else set(snap(min + (angle - KNOB_MIN) / (KNOB_MAX - KNOB_MIN) * (max - min), KNOB_NOTCH));
   };
   knob.addEventListener('pointerdown', event => {
     if (disabled() || event.button !== 0) return;
@@ -390,20 +415,21 @@ function createKnob({ min, max, step, value, label, onEnter }) {
   knob.addEventListener('wheel', event => {
     if (disabled()) return;
     event.preventDefault();
-    set(snap(current + (event.deltaY < 0 ? KNOB_NOTCH : -KNOB_NOTCH), KNOB_NOTCH));
+    shift(event.deltaY < 0 ? KNOB_NOTCH : -KNOB_NOTCH, KNOB_NOTCH);
   }, { passive: false });
   knob.addEventListener('keydown', event => {
     if (disabled()) return;
-    const moves = { ArrowUp: step, ArrowRight: step, ArrowDown: -step, ArrowLeft: -step, PageUp: 1, PageDown: -1 };
-    if (event.key in moves) set(snap(current + moves[event.key], step));
-    else if (event.key === 'Home') set(min);
+    const moves = { ArrowUp: [step, step], ArrowRight: [step, step], ArrowDown: [-step, step], ArrowLeft: [-step, step], PageUp: [1, step], PageDown: [-1, step] };
+    if (event.key in moves) shift(...moves[event.key]);
+    else if (event.key === 'Home') set('OFF');
     else if (event.key === 'End') set(max);
     else if (event.key === 'Enter') onEnter?.();
     else return;
     event.preventDefault();
   });
   show();
-  return { element: knob, get value() { return current; }, set value(v) { set(v); } };
+  // value: the setpoint in °C (the minimum while OFF); off: the knob is on OFF. Assigning 'OFF' or a number turns it.
+  return { element: knob, get off() { return off; }, get value() { return current; }, set value(v) { set(v); } };
 }
 
 /* Duration slider, under the knob: how long a manual setpoint holds. From 0 to 12 h in 15-minute notches (tado° needs
@@ -560,7 +586,7 @@ function renderRooms() {
     back.noValidate = true;
     back.inert = true;
     // The room object follows the live values: the form always starts from the current setpoint.
-    const current = () => (Number.isFinite(room.target) ? room.target : room.scale.min);
+    const current = () => (room.power === 'OFF' ? 'OFF' : Number.isFinite(room.target) ? room.target : room.scale.min);
     const knob = createKnob({ ...room.scale, value: current(), label: `Consigne de ${room.name || 'la pièce'}`,
       onEnter: () => back.requestSubmit() });
     card.knob = knob;
@@ -573,11 +599,13 @@ function renderRooms() {
     // Locally, the bridge applies the room's own tado° duration setting: no choice to offer.
     duration.hidden = !!room.local;
     const buttons = node('div', undefined, 'buttons');
-    const actions = [['Appliquer', 'set', 'ON'], ['Éteindre', 'set', 'OFF']];
+    // Switching off is the knob's OFF notch, validated with Appliquer: no separate button.
+    const actions = [['Appliquer', 'set', null]];
     if (!room.local) actions.push(['Programme', 'resume', null]);
     else if (room.resume) actions.push([room.program ? 'Programme' : 'Automatique', 'resume', null]);
     // Validating: the command is sent, and only once it is acknowledged does the card turn back.
     const send = (action, power) => run(async () => {
+      if (action === 'set') power = knob.off ? 'OFF' : 'ON';
       const result = await call('command', activeHome.id, activeHome.generation, room.id,
         { action, power, temperature: knob.value, mode: span.value.mode, seconds: span.value.seconds });
       if (result.cancelled) { say('Commande annulée.'); return; }
@@ -594,7 +622,7 @@ function renderRooms() {
       if (button.type === 'button') button.addEventListener('click', () => send(action, power));
       buttons.append(button);
     }
-    back.addEventListener('submit', event => { event.preventDefault(); send('set', 'ON'); });
+    back.addEventListener('submit', event => { event.preventDefault(); send('set'); });
     // Cancelling: nothing is sent, the form gets back the room's values.
     const cancel = () => { knob.value = current(); span.reset(); flipCard(card, false); };
     const close = node('button', 'Annuler', 'cancel');
