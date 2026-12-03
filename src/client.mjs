@@ -245,6 +245,8 @@ export class TadoClient {
         // When the programme starts its next block (timestamp, null when tado° gives none): the end of NEXT_TIME_BLOCK.
         nextBlockAt: instant(room.nextTimeBlock?.start ?? room.nextScheduleChange?.start),
         manual: !!room.manualControlTermination,
+        // When the manual control ends (timestamp), null when it lasts until the next command or is unknown.
+        until: instant(room.manualControlTermination?.projectedExpiry),
         scale: { min: 5, max: 30, step: 0.1 },
         controls: controls('HEATING', { type: 'HEATING', temperatures: { celsius: { min: 5, max: 30, step: 0.1 } } }),
       }));
@@ -283,6 +285,8 @@ export class TadoClient {
           // When the programme starts its next block (timestamp, null when tado° gives none): the end of NEXT_TIME_BLOCK.
           nextBlockAt: instant(state?.nextTimeBlock?.start ?? state?.nextScheduleChange?.start),
           manual: !!state?.overlay, scale: climateControls.scale, controls: climateControls,
+          // When the manual command ends (timestamp), null when it lasts until the next command or is unknown.
+          until: instant(state?.overlay?.termination?.projectedExpiry ?? state?.overlay?.termination?.expiry),
           // The home's presence as the zone applies it (HOME / AWAY): free with the reading, unlike /state.
           away: state?.tadoMode === 'AWAY' ? true : state?.tadoMode === 'HOME' ? false : null,
           acMode: state?.setting?.mode, fanLevel: state?.setting?.fanLevel,

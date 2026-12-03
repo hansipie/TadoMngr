@@ -107,10 +107,27 @@ function node(tag, text, className) {
   return el;
 }
 function numeric(value) { return Number.isFinite(value) ? value.toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : '—'; }
+const knownAway = new Map();
 async function refresh() {
   if (!activeHome) return;
   say('Lecture des pièces…');
   rooms = await call('snapshot', activeHome.id, activeHome.generation);
+  // Rooms just commanded: what the command set stands, even against a reading that still gives the old state; where
+  // the command left the values unknown, the reading gives them.
+  for (const room of rooms) {
+    const expected = settling.get(settleKey(room));
+    if (!expected || Date.now() > expected.until) continue;
+    // Back on the programme: a reading that still shows the manual command is older than it.
+    if (expected.resumed && room.manual) { Object.assign(room, { manual: false, power: null, target: null, heatingPower: null }); continue; }
+    if (expected.power === null) { if (!expected.resumed || !room.manual) expectCloud(room); continue; }
+    const agrees = room.power === expected.power && (expected.power === 'OFF' || expected.target === null
+      || (Number.isFinite(room.target) && Math.abs(room.target - expected.target) < 0.05));
+    if (!agrees) Object.assign(room, { manual: true, power: expected.power, until: expected.ends,
+      ...(expected.target !== null ? { target: expected.target } : {}) });
+  }
+  // tado° X readings do not give the presence: the last one known (from a home action) is kept.
+  if (rooms.every(r => r.away == null) && knownAway.has(activeHome.id)) for (const room of rooms) room.away = knownAway.get(activeHome.id);
+  else if (rooms.some(r => r.away != null)) knownAway.set(activeHome.id, rooms.some(r => r.away === true));
   renderRooms();
   updateHistoryCost(); void updateCosts();
   $('updated').textContent = 'Mis à jour à ' + new Date().toLocaleTimeString('fr-FR');
@@ -140,6 +157,39 @@ async function pullLive() {
     } while (liveAgain);
   } finally { livePulling = false; }
 }
+/* After a cloud command, the bridge learns the new state late (tado° passes it on after a while): until then it pushes
+   the old power and setpoint, which would undo on the cards what tado° has already applied. So, for a few minutes
+   after a command, the cloud is the reference for those values: what the bridge says is ignored until it agrees
+   (it has caught up). The expected values are those the command sets. A tado° reading taken just after can itself
+   still give the old state: it does not undo them either. When a command leaves them unknown (programme, presence),
+   only the values from before the command are held back: anything else from the bridge is the new state. */
+const SETTLE_MS = 5 * 60000, UNKNOWN_SETTLE_MS = 2 * 60000;
+const settling = new Map();
+const settleKey = room => `${activeHome?.id}:${room.id}`;
+function expectCloud(room, known = true, resumed = false, before = null) {
+  settling.set(settleKey(room), { until: Date.now() + (known ? SETTLE_MS : UNKNOWN_SETTLE_MS), resumed, before,
+    power: known ? room.power ?? null : null, target: known && room.power !== 'OFF' ? room.target ?? null : null,
+    ends: known ? room.until ?? null : null });
+}
+// Whether the bridge's power and setpoint for this room are older than the cloud's (and must be ignored).
+function bridgeLags(room, patch) {
+  const key = settleKey(room), expected = settling.get(key);
+  if (!expected) return false;
+  if (Date.now() > expected.until) { settling.delete(key); return false; }
+  if (expected.power === null) {
+    // Unknown new state: only a repeat of the old one is held back; anything else means the bridge has caught up.
+    const old = expected.before;
+    const same = old && (patch.power == null || patch.power === old.power)
+      && (old.power === 'OFF' || patch.target == null || !Number.isFinite(old.target) || Math.abs(patch.target - old.target) < 0.05);
+    if (!same) settling.delete(key);
+    return !!same;
+  }
+  const powerOk = patch.power == null || patch.power === expected.power;
+  const targetOk = expected.power === 'OFF' || expected.target === null || patch.target == null
+    || Math.abs(patch.target - expected.target) < 0.05;
+  if (powerOk && targetOk) { settling.delete(key); return false; }
+  return true;
+}
 function applyLive({ source, updatedAt, rooms: values }) {
   showLive(source, updatedAt);
   if (!source) return;
@@ -153,13 +203,15 @@ function applyLive({ source, updatedAt, rooms: values }) {
     const before = room.current;
     // In cloud mode, a value the bridge does not have (null: not exposed in HomeKit, or not read yet) never hides
     // the cloud's.
+    const lagging = !room.local && bridgeLags(room, patch);
     for (const key of LIVE_FIELDS) {
       if (!(key in patch)) continue;
+      if (lagging && ['power', 'target', 'heating'].includes(key)) continue;
       if (room.local || (patch[key] !== null && !['online', 'homekitMode', 'lowBattery'].includes(key))) room[key] = patch[key];
     }
     // In cloud mode the bridge says only whether the room heats: a power read earlier from tado° must not contradict it.
-    if (!room.local && patch.heating === false) room.heatingPower = 0;
-    if (!room.local && patch.heating === true && !(room.heatingPower > 0)) room.heatingPower = null;
+    if (!room.local && !lagging && patch.heating === false) room.heatingPower = 0;
+    if (!room.local && !lagging && patch.heating === true && !(room.heatingPower > 0)) room.heatingPower = null;
     const card = $('rooms').querySelector(`article[data-room="${room.id}"]`);
     if (!card) continue;
     showState(card, room);
@@ -225,7 +277,13 @@ async function loadHomes() {
 }
 const HOMEKIT_MODES = { HEAT: 'HomeKit : chauffe', AUTO: 'HomeKit : automatique', OFF: 'HomeKit : arrêt', COOL: 'HomeKit : froid' };
 const badgeText = room => (!room.online ? 'Hors ligne' : room.local ? HOMEKIT_MODES[room.homekitMode] ?? 'HomeKit'
-  : room.manual ? 'Commande manuelle' : 'Programme automatique');
+  : room.manual ? manualText(room) : room.away ? 'Absent' : 'Programme automatique');
+// A manual command, with its end when tado° gives it; a setpoint at the room's maximum is a boost.
+function manualText(room) {
+  const boost = room.power !== 'OFF' && Number.isFinite(room.target) && Number.isFinite(room.scale?.max) && room.target >= room.scale.max;
+  const until = Number.isFinite(room.until) && room.until > Date.now() ? ' jusqu’à ' + clockTime(room.until) : '';
+  return (boost ? 'Boost' : room.power === 'OFF' ? 'Éteint' : 'Commande manuelle') + until;
+}
 const detailsText = room => 'Humidité ' + numeric(room.humidity) + ' % · Consigne '
   + (room.power === 'OFF' ? 'OFF' : numeric(room.target) + ' °C') + (room.heating ? ' · Chauffe en cours' : '');
 /* Heating intensity in three states. In the cloud, from the power tado° asks of the room's valves; over HomeKit,
@@ -304,6 +362,7 @@ function showState(card, room) {
    Returns whether the room changed. */
 function acknowledged(room, action, power, celsius) {
   if (room.local) return false;
+  const before = { power: room.power, target: room.target };
   if (action === 'resume') {
     room.manual = false;
     if (room.power === 'OFF') { room.power = null; room.target = null; room.heatingPower = null; }
@@ -312,6 +371,8 @@ function acknowledged(room, action, power, celsius) {
   } else {
     Object.assign(room, { manual: true, power: 'ON', target: celsius });
   }
+  // Back on the programme, what it applies is not known yet: the next reading tells.
+  expectCloud(room, action !== 'resume', action === 'resume', before);
   return true;
 }
 
@@ -649,72 +710,6 @@ function renderRooms() {
   lock();
 }
 
-/* Home-wide actions, under the cards (cloud mode only: presence and the grouped commands are tado° services).
-   Three controls side by side: away / back home, the OFF ⇄ Programme switch, and Boost. Each is one request,
-   confirmed natively. Their state comes from the last reading (and what an acknowledged action changed): the home
-   is away when its rooms say so (classic homes; unknown on tado° X until an action), "OFF" when every controllable
-   heating room is off. */
-const heatingRooms = () => rooms.filter(r => r.controllable && (r.type ?? 'HEATING') === 'HEATING');
-function homeIcon(paths) {
-  const svg = svgNode('svg', { viewBox: '0 0 24 24', class: 'home-icon', 'aria-hidden': 'true' });
-  for (const d of paths) svg.append(svgNode('path', { d }));
-  return svg;
-}
-function homeBar() {
-  const bar = node('div', undefined, 'home-actions');
-  bar.setAttribute('role', 'group');
-  bar.setAttribute('aria-label', 'Toute la maison');
-  const away = rooms.some(r => r.away === true);
-  const presence = node('button', undefined, 'home-presence');
-  presence.type = 'button';
-  presence.setAttribute('aria-pressed', String(away));
-  presence.append(homeIcon(away ? ['M3 11 12 4l9 7', 'M5 10v10h14V10', 'M10 20v-6h4v6']
-    : ['M3 11 12 4l9 7', 'M5 10v10h8', 'M15 16h7', 'M19 13l3 3-3 3']),
-  node('span', away ? 'Retour à la maison' : 'Passer en mode absent'));
-  presence.title = away ? 'La maison est en mode absent' : 'Toutes les pièces passent sur leur réglage « absent »';
-  presence.addEventListener('click', () => homeAction(away ? 'home' : 'away'));
-
-  const heating = heatingRooms();
-  const allOff = heating.length > 0 && heating.every(r => r.power === 'OFF');
-  // One button that names what it does: "OFF" switches every room off, then it becomes "Programme", which puts
-  // them back on their programme (and back to "OFF").
-  const toggle = node('button', undefined, 'home-power');
-  toggle.type = 'button';
-  toggle.dataset.next = allOff ? 'resume' : 'off';
-  toggle.append(homeIcon(allOff ? ['M4 6h16v14H4z', 'M4 10h16', 'M8 3v5', 'M16 3v5'] : ['M12 3v9', 'M6.3 7.5a8 8 0 1 0 11.4 0']),
-    node('span', allOff ? 'Programme' : 'OFF'));
-  toggle.title = allOff ? 'Toutes les pièces sont éteintes : remettre leur programme' : 'Éteindre toutes les pièces';
-  toggle.addEventListener('click', () => homeAction(allOff ? 'resume' : 'off'));
-
-  const boost = node('button', undefined, 'home-boost');
-  boost.type = 'button';
-  boost.append(homeIcon(['M13 2 4 14h7l-1 8 9-12h-7z']), node('span', 'Boost'), node('small', '30 min · max'));
-  boost.title = 'Toutes les pièces à leur maximum pendant 30 minutes';
-  boost.addEventListener('click', () => homeAction('boost'));
-  bar.append(presence, toggle, boost);
-  return bar;
-}
-function homeAction(kind) {
-  return run(async () => {
-    const result = await call('homeAction', activeHome.id, activeHome.generation, kind);
-    if (result.cancelled) { say('Commande annulée.'); return; }
-    say('Commande envoyée. Actualisez pour vérifier son application.');
-    // No new reading (quota): the cards show what the acknowledged action changed.
-    if (kind === 'away' || kind === 'home') for (const room of rooms) room.away = kind === 'away';
-    for (const { id, celsius } of result.rooms ?? []) {
-      const room = rooms.find(r => r.id === id);
-      if (!room || !acknowledged(room, kind === 'resume' ? 'resume' : 'set', kind === 'off' ? 'OFF' : 'ON', celsius ?? room.scale?.max)) continue;
-      const card = $('rooms').querySelector(`article[data-room="${id}"]`);
-      if (!card) continue;
-      showState(card, room);
-      if (card.knob && !card.classList.contains('flipped')) {
-        if (room.power === 'OFF') card.knob.value = 'OFF';
-        else if (Number.isFinite(room.target)) card.knob.value = room.target;
-      }
-    }
-    $('rooms').querySelector('.home-actions')?.replaceWith(homeBar());
-  });
-}
 const METHOD_KEY = 'tadomngr.loginMethod';
 const loginMethod = () => {
   const value = document.querySelector('input[name="method"]:checked')?.value;

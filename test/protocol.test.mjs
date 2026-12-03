@@ -308,6 +308,22 @@ test('confirmations name the home and the room, falling back on their numbers', 
   assert.equal(f.client.names(42, 'CLASSIC', room.id).home, 'Chez nous');
 });
 
+test('snapshots give the end of a manual command and the presence a classic zone applies', async () => {
+  const f = fixture(); await f.connect();
+  const states = structuredClone(contract.classic.statesResponse);
+  Object.assign(states.zoneStates['7'], { tadoMode: 'AWAY',
+    overlay: { termination: { type: 'TIMER', projectedExpiry: '2030-01-01T10:30:00Z' } } });
+  f.respond(contract.classic.zonesResponse); f.respond(states); f.respond(contract.classic.capabilitiesResponse);
+  const [room] = await f.client.snapshot(42, 'CLASSIC');
+  assert.equal(room.until, Date.parse('2030-01-01T10:30:00Z'));
+  assert.equal(room.away, true);
+  const x = fixture(); await x.connect();
+  x.respond([{ ...contract.lineX.roomsResponse[0], manualControlTermination: { type: 'TIMER', projectedExpiry: '2030-01-01T11:00:00Z' } }]);
+  const [xRoom] = await x.client.snapshot(42, 'LINE_X');
+  assert.equal(xRoom.until, Date.parse('2030-01-01T11:00:00Z'));
+  assert.equal(xRoom.away, undefined);
+});
+
 test('home actions validate before sending and never replay', async () => {
   const f = await ready('CLASSIC');
   const count = f.requests.length;
