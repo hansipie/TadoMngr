@@ -37,7 +37,31 @@ const messages = {
   LOCAL_MAP_REQUIRED: 'Affichez d’abord les pièces de cette maison pour relier le bridge à ses pièces.',
   SNAPSHOT_REQUIRED: 'Affichez d’abord les pièces de cette maison.',
   INVALID_SCHEDULE: 'Programme tado° inattendu : copie refusée pour ne rien deviner.',
+  INVALID_RESPONSE: 'Réponse de tado° dans un format inattendu.', INVALID_JSON: 'Réponse de tado° illisible.',
+  INVALID_TOKEN: 'Session tado° enregistrée inutilisable. Reconnectez-vous.',
+  CLASSIC_ONLY: 'Fonction disponible seulement pour les maisons tado° classiques.',
+  DEVICE_NOT_ALLOWED: 'Appareil inaccessible avec cette session.',
+  UNSUPPORTED_DEVICE_ACTION: 'Action non prise en charge par cet appareil.',
+  INVALID_AC_MODE: 'Mode de climatisation non pris en charge par cette pièce.',
+  INVALID_AC_OPTION: 'Réglage de climatisation non pris en charge par cette pièce.',
+  SCHEDULE_NOT_LOADED: 'Programme tado° pas encore chargé. Actualisez puis réessayez.',
+  TIMETABLE_NOT_LOADED: 'Programme tado° pas encore chargé. Actualisez puis réessayez.',
+  LOCAL_EVENTS_FAILED: 'Le bridge refuse les mises à jour en temps réel : ses valeurs sont relues périodiquement.',
+  INTERNAL_ERROR: 'Erreur interne de Tado° Manager. Le détail est écrit dans le terminal qui l’a lancé.',
 };
+/* What the page says for an error. A code without its own text shows the code, so it can be reported; an INVALID_…
+   one is a request Tado° Manager refused itself before sending (a bug, not a tado° answer). An exception of the page
+   itself (no code) shows its type and message: they hold no account data. */
+function errorText(error) {
+  const code = error?.message ?? '';
+  if (!/^[A-Z][A-Z_]+$/.test(code)) {
+    console.error(error);
+    return 'Erreur dans l’interface de Tado° Manager : ' + `${error?.name ?? 'Error'}: ${code}`.slice(0, 200) + '.';
+  }
+  if (messages[code]) return messages[code];
+  if (code.startsWith('INVALID_')) return `Demande refusée par Tado° Manager avant tout envoi à tado° (code ${code}).`;
+  return `Réponse inattendue (code ${code}). Réessayez après avoir vérifié votre connexion.`;
+}
 function say(text, error = false) { $('message').textContent = text; $('message').className = error ? 'error' : ''; }
 /* Bumped by a sign-out, which stays possible while an operation runs: that operation is abandoned, and nothing it
    receives afterwards reaches the page (its next call() fails silently, its error is not shown). */
@@ -63,7 +87,7 @@ async function run(work) {
   catch (error) {
     if (at !== epoch) return;
     const detail = error.detail;
-    say((messages[error.message] || 'Réponse inattendue. Réessayez après avoir vérifié votre connexion.')
+    say(errorText(error)
       + (detail?.status ? ' (HTTP ' + detail.status + ')' : '')
       + (detail?.retryAfter != null ? ' Réessai après ' + detail.retryAfter + ' s.' : ''), true);
   } finally { if (at === epoch) { busy = false; lock(); } }
