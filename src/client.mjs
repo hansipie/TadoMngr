@@ -90,7 +90,9 @@ function deviceOf(device) {
     lastSeen: instant(device.connectionState?.timestamp),
     leader: duties.includes('ZONE_LEADER'), ui: duties.includes('ZONE_UI'),
     childLock: typeof device.childLockEnabled === 'boolean' ? device.childLockEnabled : null,
-    mounted: label(device.mountingState?.value) };
+    mounted: label(device.mountingState?.value),
+    // Whether tado° says the device can identify itself (blink its LED or screen).
+    identify: Array.isArray(device.characteristics?.capabilities) && device.characteristics.capabilities.includes('IDENTIFY') };
 }
 const HEAT_LEVELS = { NONE: 0, LOW: 1, MEDIUM: 2, HIGH: 3 };
 
@@ -173,7 +175,7 @@ export class TadoClient {
      { requests, atLeast } — atLeast when part of the cost is not knowable yet (first read). */
   cost(action, args = [], now = new Date()) {
     const [homeId, generation] = args;
-    if (action === 'command' || action === 'homeAction') return { requests: 1, atLeast: false };
+    if (['command', 'homeAction', 'identify'].includes(action)) return { requests: 1, atLeast: false };
     if (action === 'homes') return { requests: 1, atLeast: true };
     const rooms = this.#rooms.get(`${homeId}:${generation}`);
     if (action === 'snapshot') {
@@ -422,6 +424,20 @@ export class TadoClient {
         termination: termination('TIMER', BOOST_SECONDS) } }));
     await this.#request(API.classic, `${home}/overlay`, { method: 'POST', body: { overlays } });
     return { rooms: touched };
+  }
+
+  /* Makes a device blink (LED or screen) so that it can be found: one request. Only a device listed in a room of the
+     last reading of that home, and that tado° says can identify itself. */
+  async identify(homeId, generation, serial) {
+    await this.#home(homeId, generation);
+    if (typeof serial !== 'string' || !/^[A-Z0-9]{6,32}$/.test(serial)) throw new ProtocolError('INVALID_DEVICE');
+    const rooms = this.#rooms.get(`${homeId}:${generation}`);
+    if (!rooms) throw new ProtocolError('SNAPSHOT_REQUIRED');
+    const device = rooms.flatMap(r => r.devices ?? []).find(d => d.serial === serial);
+    if (!device) throw new ProtocolError('DEVICE_NOT_ALLOWED');
+    if (!device.identify) throw new ProtocolError('UNSUPPORTED_DEVICE_ACTION');
+    await this.#request(API.classic, `/devices/${serial}/identify`, { method: 'POST' });
+    return { identified: true };
   }
 
   async command(homeId, generation, roomId, command) {

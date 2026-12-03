@@ -37,4 +37,5 @@ contextBridge.exposeInMainWorld('tado', Object.freeze({
   command: (homeId, generation, roomId, command) =>
     invoke('command', homeId, generation, roomId, command),
   homeAction: (homeId, generation, kind) => invoke('homeAction', homeId, generation, kind),
+  identify: (homeId, generation, serial) => invoke('identify', homeId, generation, serial),
 }));
