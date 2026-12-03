@@ -763,6 +763,9 @@ ipcMain.handle('tadomngr', async (event, action, ...args) => {
   } catch (error) {
     // A network failure on a real request is a hint for the internet watch.
     if (error instanceof ProtocolError) monitor?.report(error.code);
+    // An unexpected exception becomes INTERNAL_ERROR for the page; its type and message (never a body, a token or a
+    // stack) go to the terminal, so the cause can be found.
+    if (!(error instanceof ProtocolError)) console.error(`[Tado° Manager] ${action}: ${error?.name ?? 'Error'}: ${String(error?.message ?? error).slice(0, 300)}`);
     // Never return remote bodies, URLs, credentials or stack traces to the renderer.
     return { ok: false, quota: quota.status(), error: {
       code: error instanceof ProtocolError ? error.code : 'INTERNAL_ERROR',
