@@ -137,6 +137,7 @@ function applyLive({ source, updatedAt, rooms: values }) {
     const card = $('rooms').querySelector(`article[data-room="${room.id}"]`);
     if (!card) continue;
     card.querySelector('.temperature').textContent = numeric(room.current) + ' °C';
+    paintCard(card, room.current);
     card.querySelector('.details').textContent = detailsText(room);
     card.querySelector('.heat')?.replaceWith(heatIcon(room));
     if (room.local) card.querySelector('.badge').textContent = badgeText(room);
@@ -235,6 +236,31 @@ function heatIcon(room) {
   return wrap;
 }
 
+/* Card colour from the temperature shown: blue when cold, teal around comfort, amber, orange then red when warm. The
+   colour is interpolated between these stops, except from teal to amber: a blend of the two is a muddy khaki, so the
+   card switches at 21 °C. It gets a soft tint, a border and an ink for the reading, set as CSS variables (CSSOM,
+   allowed by the CSP). No reading: the neutral card. */
+const TONE_STOPS = [[14, [59, 125, 216]], [17, [47, 160, 200]], [19.5, [26, 150, 128]], [20.95, [26, 150, 128]],
+  [21, [226, 160, 30]], [23, [232, 118, 36]], [25, [214, 72, 38]]];
+const mixRgb = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+function toneOf(celsius) {
+  if (!Number.isFinite(celsius)) return null;
+  const c = Math.min(Math.max(celsius, TONE_STOPS[0][0]), TONE_STOPS.at(-1)[0]);
+  const i = Math.max(0, TONE_STOPS.findIndex(([t]) => t >= c) - 1);
+  const [[t0, a], [t1, b]] = [TONE_STOPS[i], TONE_STOPS[i + 1]];
+  return mixRgb(a, b, (c - t0) / (t1 - t0));
+}
+function paintCard(card, celsius) {
+  const tone = toneOf(celsius);
+  for (const [name, value] of tone ? [
+    ['--tint', `rgb(${mixRgb([255, 255, 255], tone, .13)})`],
+    ['--edge', `rgb(${mixRgb([255, 255, 255], tone, .42)})`],
+    // Darkened towards the text colour: the reading stays readable on the tint.
+    ['--ink', `rgb(${mixRgb(tone, [35, 55, 57], .3)})`]] : [['--tint'], ['--edge'], ['--ink']]) {
+    if (value) card.style.setProperty(name, value); else card.style.removeProperty(name);
+  }
+}
+
 /* Room cards. The front only shows the room's state; a click (or Enter / Space) on a controllable card flips it, and
    the back holds the controls. The card turns back only when the form is validated (a command sent) or cancelled
    (Annuler, Échap). One card is open at a time; the hidden face is inert, so it can be neither focused nor clicked. */
@@ -252,6 +278,7 @@ function renderRooms() {
   for (const room of rooms) {
     const card = node('article', undefined, 'room');
     card.dataset.room = String(room.id);
+    paintCard(card, room.current);
     const inner = node('div', undefined, 'flip');
     const front = node('div', undefined, 'face front');
     front.append(heatIcon(room), node('h2', room.name || 'Pièce ' + room.id), node('span', badgeText(room), 'badge'),
