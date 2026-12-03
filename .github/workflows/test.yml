@@ -1,5 +1,9 @@
 name: Protocol regression
-on: [push, pull_request]
+# Pushes to main and pull requests only: a pull request branch is tested once, not twice.
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
