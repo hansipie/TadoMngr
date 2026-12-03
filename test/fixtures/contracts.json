@@ -1,6 +1,14 @@
 {
   "provenance": {
-    "source": "docs/evidence/source-excerpts.json",
+    "source": "docs/evidence/source-excerpts.json, generated locally by scripts/extract-evidence.py and never committed",
+    "package": "com.tado",
+    "version": "10.12.0",
+    "xapkSha256": "9356bb7415f459a147797bd5a800d38d71773a4dbccaa09b9474ca466e80f292",
+    "apkSha256": "65abef3439c2a1d15790aff8f6894bdf41e97201385604f8ecd9e8d8d1243717",
+    "sources": {
+      "config": { "member": "assets/www/en/configs/prod/config.js", "sha256": "fd933b1710f43f1b83d460a867cc4dc951a949f87e78182ed881b80134d679c4" },
+      "main": { "member": "assets/www/en/main-SMF5CJRG.js", "sha256": "ac23bb20e4404b6fc8166812fbfea5647cfbf7ff43cb26ee4b0e13facdefe879" }
+    },
     "basis": "Static outbound request contracts, manually transcribed independently from client code; responses below are synthetic, not captured server traffic.",
     "excerpts": ["pkce", "homes", "api-base", "classic", "line-x", "celsius", "generation", "headers"]
   },

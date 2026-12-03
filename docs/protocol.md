@@ -33,7 +33,7 @@ Le graphe est **partiel** : 512 fichiers non sélectionnés, plafond de 4 000 n�
 
 Le moteur Android JADX de REA n’est pas configuré (`REA_JADX_MCP_JAR` manquant). Cela n’empêche pas l’extraction ni l’analyse JavaScript ; aucune décompilation du code natif n’est revendiquée.
 
-Les extraits ciblés ont ensuite été relevés séparément dans le texte extrait, sans exécution, avec Python. Le fichier [`evidence/source-excerpts.json`](evidence/source-excerpts.json) conserve leurs positions, leurs sources, leurs empreintes et les références REA. Les positions sont des indices de caractères Unicode Python, pas des offsets DEX ou des adresses natives. Les identifiants REA seuls dépendent de la session ; les extraits locaux permettent la consultation durable.
+Les extraits ciblés ont ensuite été relevés séparément dans le texte extrait, sans exécution, avec Python. Ces extraits du code de l’application officielle **ne sont pas versionnés** : `scripts/extract-evidence.py` les régénère en local dans `docs/evidence/source-excerpts.json` (ignoré par git), avec leurs positions, leurs sources, leurs empreintes et les références REA. Les empreintes SHA-256 du XAPK, de l’APK et des deux sources analysées sont conservées dans [`../test/fixtures/contracts.json`](../test/fixtures/contracts.json) (`provenance`) ; quand le fichier local existe, les tests vérifient qu’il correspond. Les positions sont des indices de caractères Unicode Python, pas des offsets DEX ou des adresses natives. Les identifiants REA seuls dépendent de la session ; les extraits locaux permettent la consultation durable.
 
 Reproduction des extraits depuis le même XAPK :
 
