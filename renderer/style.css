@@ -29,9 +29,10 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: #
 .room .flip { display: grid; height: 100%; transform-style: preserve-3d; transition: transform .6s cubic-bezier(.4, .2, .2, 1); }
 .room.flipped .flip { transform: rotateY(180deg); }
 .room .face { grid-area: 1 / 1; backface-visibility: hidden; -webkit-backface-visibility: hidden;
-  background: white; border: 1px solid #e0e8e8; border-radius: 18px; padding: 24px; box-shadow: 0 5px 20px #173a3905; }
+  background: linear-gradient(180deg, var(--tint, white), white 75%); border: 1px solid var(--edge, #e0e8e8);
+  border-radius: 18px; padding: 24px; box-shadow: 0 5px 20px #173a3905; transition: border-color .6s; }
 .room .back { transform: rotateY(180deg); display: flex; flex-direction: column; margin: 0; }
-.room.controllable .front { cursor: pointer; transition: border-color .2s, box-shadow .2s; }
+.room.controllable .front { cursor: pointer; transition: border-color .6s, box-shadow .2s; }
 .room.controllable .front:hover { border-color: #019f8c; box-shadow: 0 8px 24px #173a3912; }
 .room.controllable .front:focus-visible { outline: 3px solid #eead37; outline-offset: 3px; }
 .room .flip-hint { margin: 0; color: #247268; font-size: 12px; font-weight: 600; opacity: 0; transition: opacity .2s; }
@@ -57,7 +58,7 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: #
 .room .heat[data-level="2"] svg { transform-origin: 50% 90%; animation: flicker 1.8s ease-in-out infinite; }
 @keyframes flicker { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(.94, 1.06); } }
 @media (prefers-reduced-motion: reduce) { .room .heat[data-level="2"] svg { animation: none; } }
-.room .temperature { font-size: 48px; font-weight: 300; margin: 14px 0 0; letter-spacing: -2px; }
+.room .temperature { font-size: 48px; font-weight: 300; margin: 14px 0 0; letter-spacing: -2px; color: var(--ink, inherit); transition: color .6s; }
 .room .details { color: #667b7c; font-size: 13px; margin-bottom: 18px; }
 .room .battery { color: #9a3d12; font-size: 13px; margin: -10px 0 18px; }
 .room.live-flash .temperature { color: #247268; transition: color .6s; }
