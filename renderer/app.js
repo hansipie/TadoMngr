@@ -681,6 +681,20 @@ function renderRooms() {
       // Appliquer is the form's submit (Enter on the knob); the others send their own command.
       button.type = title === 'Appliquer' ? 'submit' : 'button';
       if (button.type === 'button') button.addEventListener('click', () => send(action, power));
+      // Programme is split: three quarters resume the programme, the last quarter only shows it (read-only).
+      if (action === 'resume' && canShowSchedule(room)) {
+        const split = node('div', undefined, 'split');
+        const view = node('button', undefined, 'split-view');
+        view.type = 'button';
+        view.append(homeIcon(['M4 6h16v14H4z', 'M4 10h16', 'M8 3v5', 'M16 3v5', 'M8 14h3', 'M8 17h6']));
+        view.setAttribute('aria-label', `Voir le programme de ${room.name || 'la pièce'}`);
+        view.title = room.local ? 'Voir le programme copié (lecture seule, sans requête)'
+          : 'Voir le programme tado° (lecture seule)';
+        view.addEventListener('click', () => run(() => showSchedule(room)));
+        split.append(button, view);
+        buttons.append(split);
+        continue;
+      }
       buttons.append(button);
     }
     back.addEventListener('submit', event => { event.preventDefault(); send('set'); });
@@ -795,6 +809,82 @@ function renderDevices() {
    Four buttons side by side: away / back home, Programme, Boost and OFF. Each is one request, confirmed natively.
    The presence button follows the last reading (and what an acknowledged action changed): the home is away when its
    rooms say so (classic homes; unknown on tado° X until an action). */
+/* Read-only programme viewer: the timetable of a heating room, one 24-hour band per day type. In cloud mode it is read
+   from tado° (two requests, then kept five minutes); in local mode it is the copy made for the autopilot. */
+const SCHEDULE_DAYS = { MONDAY_TO_SUNDAY: 'Tous les jours', MONDAY_TO_FRIDAY: 'Lundi à vendredi', MONDAY: 'Lundi',
+  TUESDAY: 'Mardi', WEDNESDAY: 'Mercredi', THURSDAY: 'Jeudi', FRIDAY: 'Vendredi', SATURDAY: 'Samedi', SUNDAY: 'Dimanche' };
+const SCHEDULE_TYPES = { 0: 'Même programme tous les jours', 1: 'Semaine, samedi et dimanche', 2: 'Un programme par jour' };
+const WEEK = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+const dayMinutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+function canShowSchedule(room) {
+  if (room.local) return !!room.program;
+  return activeHome?.generation === 'CLASSIC' && room.type === 'HEATING';
+}
+// Day and minute now at the home (its time zone when known), to mark the block in force.
+function scheduleNow(timeZone) {
+  let parts;
+  try {
+    parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: timeZone || undefined, weekday: 'short',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(p => [p.type, p.value]));
+  } catch { return scheduleNow(null); }
+  const day = WEEK[['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.weekday)];
+  return { day, minute: Number(parts.hour) * 60 + Number(parts.minute) };
+}
+function todayType(timetable, day) {
+  if (timetable === 0) return 'MONDAY_TO_SUNDAY';
+  if (timetable === 2) return day;
+  return day === 'SATURDAY' || day === 'SUNDAY' ? day : 'MONDAY_TO_FRIDAY';
+}
+async function showSchedule(room) {
+  say('Lecture du programme…');
+  const schedule = await call('schedule', activeHome.id, activeHome.generation, room.id);
+  say('');
+  const now = scheduleNow(schedule.timeZone);
+  const today = todayType(schedule.timetable, now.day);
+  $('schedule-title').textContent = 'Programme · ' + (room.name || 'Pièce ' + room.id);
+  $('schedule-meta').textContent = SCHEDULE_TYPES[schedule.timetable] ?? '';
+  const days = [...new Set(schedule.blocks.map(b => b.dayType))]
+    .sort((a, b) => Object.keys(SCHEDULE_DAYS).indexOf(a) - Object.keys(SCHEDULE_DAYS).indexOf(b));
+  $('schedule-days').replaceChildren(...days.map(dayType => {
+    const blocks = schedule.blocks.filter(b => b.dayType === dayType).sort((a, b) => dayMinutes(a.start) - dayMinutes(b.start));
+    const day = node('section', undefined, 'sched-day');
+    if (dayType === today) day.classList.add('today');
+    const title = node('h3', SCHEDULE_DAYS[dayType] ?? dayType);
+    if (dayType === today) title.append(node('span', 'aujourd’hui', 'sched-today'));
+    // 24-hour band: one segment per block, its width the block's share of the day, its colour its temperature.
+    const band = node('div', undefined, 'sched-band');
+    band.setAttribute('aria-hidden', 'true');
+    const list = node('ul', undefined, 'sched-list');
+    for (const b of blocks) {
+      const end = b.end === '00:00' ? 1440 : dayMinutes(b.end);
+      const current = dayType === today && dayMinutes(b.start) <= now.minute && now.minute < end;
+      const segment = node('span', undefined, 'sched-seg' + (b.power === 'OFF' ? ' off' : ''));
+      segment.style.setProperty('--grow', String(end - dayMinutes(b.start)));
+      const tone = b.power === 'OFF' ? null : toneOf(b.celsius);
+      if (tone) segment.style.setProperty('--seg-tone', `rgb(${tone})`);
+      if (current) segment.classList.add('now');
+      band.append(segment);
+      const item = node('li', undefined, current ? 'now' : undefined);
+      const swatch = node('span', undefined, 'sched-swatch' + (b.power === 'OFF' ? ' off' : ''));
+      if (tone) swatch.style.setProperty('--seg-tone', `rgb(${tone})`);
+      item.append(swatch, node('span', `${b.start} – ${b.end === '00:00' ? '24:00' : b.end}`, 'sched-time'),
+        node('strong', b.power === 'OFF' ? 'Éteint' : `${numeric(b.celsius)} °C`));
+      if (current) item.append(node('span', 'en cours', 'sched-now'));
+      list.append(item);
+    }
+    const scale = node('div', undefined, 'sched-scale');
+    scale.setAttribute('aria-hidden', 'true');
+    for (const hour of ['0 h', '6 h', '12 h', '18 h', '24 h']) scale.append(node('span', hour));
+    day.append(title, band, scale, list);
+    return day;
+  }));
+  const when = new Date(schedule.readAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+  $('schedule-note').textContent = schedule.source === 'copy'
+    ? `Copie du programme faite le ${when} pour le mode local. Lecture seule : modifiez-le dans l’application tado°.`
+    : `Lu chez tado° le ${when}. Lecture seule : modifiez-le dans l’application tado°.`;
+  $('schedule').showModal();
+}
+
 function homeIcon(paths) {
   const svg = svgNode('svg', { viewBox: '0 0 24 24', class: 'home-icon', 'aria-hidden': 'true' });
   for (const d of paths) svg.append(svgNode('path', { d }));

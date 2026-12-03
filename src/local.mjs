@@ -183,6 +183,14 @@ export class LocalClient {
     return home?.name || (homeId === UNMAPPED_HOME ? this.#record?.bridge.name || 'Bridge tado°' : `Maison ${homeId}`);
   }
 
+  // The copied programme of a room, for the read-only viewer (no request).
+  roomSchedule(homeId, roomId) {
+    const home = this.home(homeId);
+    const zone = home?.schedules?.zones?.[roomId];
+    if (!zone) throw new ProtocolError('SCHEDULE_NOT_LOADED');
+    return { timetable: zone.timetable, blocks: zone.blocks, source: 'copy', readAt: home.schedules.copiedAt, timeZone: home.timeZone ?? null };
+  }
+
   // The copied programme of a home (null when none), for the autopilot.
   home(homeId) { return this.#record?.homes.find(h => h.id === homeId) ?? null; }
 
