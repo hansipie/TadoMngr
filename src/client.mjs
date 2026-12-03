@@ -238,6 +238,8 @@ export class TadoClient {
         humidity: room.sensorDataPoints?.humidity?.percentage ?? null,
         target: reading(room.setting?.temperature), power: room.setting?.power,
         heatingPower: percent(room.heatingPower?.percentage),
+        // When the programme starts its next block (timestamp, null when tado° gives none): the end of NEXT_TIME_BLOCK.
+        nextBlockAt: instant(room.nextTimeBlock?.start ?? room.nextScheduleChange?.start),
         manual: !!room.manualControlTermination,
         scale: { min: 5, max: 30, step: 0.1 },
         controls: controls('HEATING', { type: 'HEATING', temperatures: { celsius: { min: 5, max: 30, step: 0.1 } } }),
@@ -274,6 +276,8 @@ export class TadoClient {
           humidity: state?.sensorDataPoints?.humidity?.percentage ?? null,
           target: reading(state?.setting?.temperature), power: state?.setting?.power,
           heatingPower: percent(state?.activityDataPoints?.heatingPower?.percentage),
+          // When the programme starts its next block (timestamp, null when tado° gives none): the end of NEXT_TIME_BLOCK.
+          nextBlockAt: instant(state?.nextTimeBlock?.start ?? state?.nextScheduleChange?.start),
           manual: !!state?.overlay, scale: climateControls.scale, controls: climateControls,
           acMode: state?.setting?.mode, fanLevel: state?.setting?.fanLevel,
           verticalSwing: state?.setting?.verticalSwing, horizontalSwing: state?.setting?.horizontalSwing,
