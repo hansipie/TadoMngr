@@ -98,7 +98,7 @@ function lock() {
     el.disabled = el.dataset.free === 'true' ? false : busy || el.dataset.blocked === 'true';
   });
   // The setpoint knobs are not form controls: they are turned off by aria-disabled.
-  document.querySelectorAll('.knob').forEach(knob => knob.setAttribute('aria-disabled', String(busy)));
+  document.querySelectorAll('.knob, .span-slider').forEach(control => control.setAttribute('aria-disabled', String(busy)));
 }
 function node(tag, text, className) {
   const el = document.createElement(tag);
@@ -406,6 +406,111 @@ function createKnob({ min, max, step, value, label, onEnter }) {
   return { element: knob, get value() { return current; }, set value(v) { set(v); } };
 }
 
+/* Duration slider, under the knob: how long a manual setpoint holds. From 0 to 12 h in 15-minute notches (tado° needs
+   at least one minute: the first notch is 15 min), then a last stop, "sans limite" (MANUAL). On the way, a marker at
+   the start of the programme's next block ("prochain créneau", NEXT_TIME_BLOCK): the thumb snaps to it when it comes
+   near, and the keys stop on it. Its time comes from tado°; unknown, or beyond 12 h, it sits between 12 h and the end.
+   value: { mode: 'TIMER', seconds } | { mode: 'NEXT_TIME_BLOCK' } | { mode: 'MANUAL' }. */
+const SPAN_NOTCH = 15, SPAN_MAX = 720, SPAN_FINITE = 0.84, SPAN_MAGNET = 0.024; // magnet: about ±20 min around the marker
+const spanRatio = minutes => minutes / SPAN_MAX * SPAN_FINITE;
+const clockTime = ms => new Date(ms).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+const spanText = minutes => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ' ' + String(minutes % 60).padStart(2, '0') : ''}`);
+function createDuration({ nextBlockAt, label }) {
+  const slider = node('div', undefined, 'span-slider');
+  slider.tabIndex = 0;
+  slider.setAttribute('role', 'slider');
+  slider.setAttribute('aria-label', label);
+  const readout = node('p', '', 'span-readout');
+  const track = node('div', undefined, 'span-track');
+  const fill = node('div', undefined, 'span-fill');
+  const marker = node('div', undefined, 'span-marker');
+  const markerLabel = node('span', '', 'span-marker-label');
+  marker.append(markerLabel);
+  const thumb = node('div', undefined, 'span-thumb');
+  track.append(fill, marker, thumb);
+  const ticks = node('div', undefined, 'span-ticks');
+  for (const [minutes, text] of [[0, '0'], [180, '3 h'], [360, '6 h'], [540, '9 h'], [720, '12 h']]) {
+    const tick = node('span', text); tick.style.setProperty('--at', String(spanRatio(minutes))); ticks.append(tick);
+  }
+  const infinity = node('span', '∞', 'span-infinity'); infinity.style.setProperty('--at', '1'); ticks.append(infinity);
+  slider.append(readout, track, ticks);
+
+  // Minutes until the next block, recomputed at each opening: the card can stay on screen a long time.
+  let nextMinutes = null;
+  const markerRatio = () => (nextMinutes !== null && nextMinutes <= SPAN_MAX ? spanRatio(nextMinutes) : (SPAN_FINITE + 1) / 2);
+  let value = { mode: 'NEXT_TIME_BLOCK' };
+  const ratioOf = v => (v.mode === 'MANUAL' ? 1 : v.mode === 'NEXT_TIME_BLOCK' ? markerRatio() : spanRatio(v.seconds / 60));
+  const show = () => {
+    const ratio = ratioOf(value);
+    slider.style.setProperty('--value', String(ratio));
+    marker.style.setProperty('--at', String(markerRatio()));
+    // Near an end, the label is aligned on the marker's inner side so it stays inside the card.
+    marker.dataset.side = markerRatio() < 0.25 ? 'start' : markerRatio() > 0.75 ? 'end' : '';
+    marker.classList.toggle('active', value.mode === 'NEXT_TIME_BLOCK');
+    markerLabel.textContent = 'Prochain créneau' + (nextMinutes !== null ? ' · ' + clockTime(nextBlockAt) : '');
+    const text = value.mode === 'MANUAL' ? 'Sans limite, jusqu’à la prochaine commande'
+      : value.mode === 'NEXT_TIME_BLOCK' ? 'Jusqu’au prochain créneau' + (nextMinutes !== null ? ` (${clockTime(nextBlockAt)})` : ' du programme')
+      : `Pendant ${spanText(value.seconds / 60)} (jusqu’à ${clockTime(Date.now() + value.seconds * 1000)})`;
+    readout.textContent = text;
+    slider.setAttribute('aria-valuemin', '0'); slider.setAttribute('aria-valuemax', '100');
+    slider.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+    slider.setAttribute('aria-valuetext', text);
+  };
+  const timer = minutes => ({ mode: 'TIMER', seconds: Math.min(SPAN_MAX, Math.max(SPAN_NOTCH, minutes)) * 60 });
+  const set = v => { value = v; show(); };
+  // A position on the track (0–1) to a value: the marker attracts first, then the end stop, then the 15-minute notches.
+  const fromRatio = r => {
+    if (Math.abs(r - markerRatio()) <= SPAN_MAGNET) return { mode: 'NEXT_TIME_BLOCK' };
+    if (r > (SPAN_FINITE + 1) / 2) return { mode: 'MANUAL' };
+    return timer(Math.round(Math.min(r, SPAN_FINITE) / SPAN_FINITE * SPAN_MAX / SPAN_NOTCH) * SPAN_NOTCH);
+  };
+  // Every stop the keys go through, in order: the notches, the marker where it sits, then "sans limite".
+  const stops = () => {
+    const list = [];
+    for (let m = SPAN_NOTCH; m <= SPAN_MAX; m += SPAN_NOTCH) list.push(timer(m));
+    list.push({ mode: 'NEXT_TIME_BLOCK' }, { mode: 'MANUAL' });
+    return list.sort((a, b) => ratioOf(a) - ratioOf(b) || (a.mode === 'NEXT_TIME_BLOCK' ? -1 : 1));
+  };
+  const same = (a, b) => a.mode === b.mode && (a.mode !== 'TIMER' || a.seconds === b.seconds);
+  const move = by => {
+    const list = stops();
+    const i = list.findIndex(v => same(v, value));
+    set(list[Math.min(list.length - 1, Math.max(0, i + by))]);
+  };
+  const disabled = () => slider.getAttribute('aria-disabled') === 'true';
+  const fromPointer = event => {
+    const box = track.getBoundingClientRect();
+    set(fromRatio(Math.min(1, Math.max(0, (event.clientX - box.left) / box.width))));
+  };
+  slider.addEventListener('pointerdown', event => {
+    if (disabled() || event.button !== 0) return;
+    event.preventDefault();
+    slider.focus({ preventScroll: true });
+    slider.setPointerCapture(event.pointerId);
+    slider.classList.add('dragging');
+    fromPointer(event);
+  });
+  slider.addEventListener('pointermove', event => { if (slider.hasPointerCapture(event.pointerId)) fromPointer(event); });
+  const release = event => { if (slider.hasPointerCapture(event.pointerId)) slider.releasePointerCapture(event.pointerId); slider.classList.remove('dragging'); };
+  slider.addEventListener('pointerup', release);
+  slider.addEventListener('pointercancel', release);
+  slider.addEventListener('keydown', event => {
+    if (disabled()) return;
+    const moves = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 4, PageDown: -4 };
+    if (event.key in moves) move(moves[event.key]);
+    else if (event.key === 'Home') set(stops()[0]);
+    else if (event.key === 'End') set({ mode: 'MANUAL' });
+    else return;
+    event.preventDefault();
+  });
+  const refresh = () => {
+    nextMinutes = Number.isFinite(nextBlockAt) && nextBlockAt > Date.now() ? Math.round((nextBlockAt - Date.now()) / 60000) : null;
+    show();
+  };
+  refresh();
+  return { element: slider, refresh, get value() { return value; }, reset() { set({ mode: 'NEXT_TIME_BLOCK' }); } };
+}
+
 /* Room cards. The front only shows the room's state; a click (or Enter / Space) on a controllable card flips it, and
    the back holds the controls. The card turns back only when the form is validated (a command sent) or cancelled
    (Annuler, Échap). One card is open at a time; the hidden face is inert, so it can be neither focused nor clicked. */
@@ -415,7 +520,10 @@ function flipCard(card, open) {
   const front = card.querySelector('.front'), back = card.querySelector('.back');
   front.inert = open; back.inert = !open;
   front.setAttribute('aria-expanded', String(open));
-  if (open) back.querySelector('.knob, select, button:not(:disabled)')?.focus({ preventScroll: true });
+  if (open) {
+    card.duration?.refresh();
+    back.querySelector('.knob, .span-slider, button:not(:disabled)')?.focus({ preventScroll: true });
+  }
   else front.focus({ preventScroll: true });
 }
 function renderRooms() {
@@ -458,11 +566,10 @@ function renderRooms() {
     card.knob = knob;
     const label = node('div', undefined, 'setpoint');
     label.append(node('span', 'Consigne', 'setpoint-title'), knob.element);
-    const mode = node('select');
-    for (const [value, text] of [['NEXT_TIME_BLOCK', 'Prochain créneau'], ['TIMER', 'Pendant 1 heure'], ['MANUAL', 'Jusqu’à annulation']]) {
-      const option = node('option', text); option.value = value; mode.append(option);
-    }
-    const duration = node('label', 'Durée'); duration.append(mode);
+    const span = createDuration({ nextBlockAt: room.nextBlockAt, label: `Durée de la consigne de ${room.name || 'la pièce'}` });
+    card.duration = span;
+    const duration = node('div', undefined, 'duration');
+    duration.append(node('span', 'Durée', 'setpoint-title'), span.element);
     // Locally, the bridge applies the room's own tado° duration setting: no choice to offer.
     duration.hidden = !!room.local;
     const buttons = node('div', undefined, 'buttons');
@@ -472,7 +579,7 @@ function renderRooms() {
     // Validating: the command is sent, and only once it is acknowledged does the card turn back.
     const send = (action, power) => run(async () => {
       const result = await call('command', activeHome.id, activeHome.generation, room.id,
-        { action, power, temperature: knob.value, mode: mode.value, seconds: 3600 });
+        { action, power, temperature: knob.value, mode: span.value.mode, seconds: span.value.seconds });
       if (result.cancelled) { say('Commande annulée.'); return; }
       say('Commande envoyée. Actualisez pour vérifier son application.');
       // Deliberately separate command acknowledgement from a potentially failing read: no new reading here (quota),
@@ -489,7 +596,7 @@ function renderRooms() {
     }
     back.addEventListener('submit', event => { event.preventDefault(); send('set', 'ON'); });
     // Cancelling: nothing is sent, the form gets back the room's values.
-    const cancel = () => { knob.value = current(); mode.selectedIndex = 0; flipCard(card, false); };
+    const cancel = () => { knob.value = current(); span.reset(); flipCard(card, false); };
     const close = node('button', 'Annuler', 'cancel');
     close.type = 'button';
     close.dataset.free = 'true';
