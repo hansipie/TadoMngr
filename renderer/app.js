@@ -136,11 +136,7 @@ function applyLive({ source, updatedAt, rooms: values }) {
     if (!room.local && patch.heating === true && !(room.heatingPower > 0)) room.heatingPower = null;
     const card = $('rooms').querySelector(`article[data-room="${room.id}"]`);
     if (!card) continue;
-    card.querySelector('.temperature').textContent = numeric(room.current) + ' °C';
-    paintCard(card, room);
-    card.querySelector('.details').textContent = detailsText(room);
-    card.querySelector('.heat')?.replaceWith(heatIcon(room));
-    if (room.local) card.querySelector('.badge').textContent = badgeText(room);
+    showState(card, room);
     const input = card.querySelector('input[type="number"]');
     // Never under a form being filled in: an open card keeps what the user entered.
     if (input && !card.classList.contains('flipped') && Number.isFinite(room.target)) input.value = String(room.target);
@@ -264,6 +260,33 @@ function paintCard(card, room) {
   }
 }
 
+// The front's state fields, updated in place (live values, acknowledged command).
+function showState(card, room) {
+  card.querySelector('.temperature').textContent = numeric(room.current) + ' °C';
+  paintCard(card, room);
+  card.querySelector('.details').textContent = detailsText(room);
+  card.querySelector('.heat')?.replaceWith(heatIcon(room));
+  card.querySelector('.badge').textContent = badgeText(room);
+}
+
+/* What an acknowledged cloud command changes in the room, until the next reading. The bridge pushes power and setpoint
+   in real time, but never whether tado° follows its programme: without this, the badge would keep the state from
+   before the command. Back on the programme, the power and setpoint it applies are unknown until a reading (or the
+   bridge) gives them: an "off" left from the overlay is dropped. Local mode follows the bridge alone: nothing to do.
+   Returns whether the room changed. */
+function acknowledged(room, action, power, celsius) {
+  if (room.local) return false;
+  if (action === 'resume') {
+    room.manual = false;
+    if (room.power === 'OFF') { room.power = null; room.target = null; room.heatingPower = null; }
+  } else if (power === 'OFF') {
+    Object.assign(room, { manual: true, power: 'OFF', heatingPower: 0 });
+  } else {
+    Object.assign(room, { manual: true, power: 'ON', target: celsius });
+  }
+  return true;
+}
+
 /* Room cards. The front only shows the room's state; a click (or Enter / Space) on a controllable card flips it, and
    the back holds the controls. The card turns back only when the form is validated (a command sent) or cancelled
    (Annuler, Échap). One card is open at a time; the hidden face is inert, so it can be neither focused nor clicked. */
@@ -334,7 +357,9 @@ function renderRooms() {
         { action, power, temperature: input.valueAsNumber, mode: mode.value, seconds: 3600 });
       if (result.cancelled) { say('Commande annulée.'); return; }
       say('Commande envoyée. Actualisez pour vérifier son application.');
-      // Deliberately separate command acknowledgement from a potentially failing read.
+      // Deliberately separate command acknowledgement from a potentially failing read: no new reading here (quota),
+      // the card shows what the acknowledged command changed.
+      if (acknowledged(room, action, power, input.valueAsNumber)) showState(card, room);
       flipCard(card, false);
     });
     for (const [title, action, power] of actions) {
