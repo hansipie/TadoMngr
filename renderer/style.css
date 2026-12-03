@@ -43,6 +43,11 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: #
 .room .back button.cancel:hover:not(:disabled) { background: #f0f4f4; border-color: #c8d8d8; }
 @media (prefers-reduced-motion: reduce) { .room .flip, .room .front, .room .flip-hint { transition: none; } }
 .room h2 { font-size: 20px; margin: 0 0 8px; }
+/* Room switched off: greyed front (the back keeps its usual look, to switch it back on). */
+.room.off .front { background: #eef1f1; border-color: #d3dcdc; color: #5f6d6e; }
+.room.off .front .temperature { color: #788687; }
+.room.off .front .badge { background: #e1e6e6; color: #566364; }
+.room.off .front .details { color: #5f6d6e; }
 /* Heating intensity, top right of the front: outline (none), orange flame (moderate), red flame with a core (strong). */
 .room .front { position: relative; }
 .room .front h2 { padding-right: 48px; }
