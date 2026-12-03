@@ -42,6 +42,21 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: #
 .room .back button.cancel:hover:not(:disabled) { background: #f0f4f4; border-color: #c8d8d8; }
 @media (prefers-reduced-motion: reduce) { .room .flip, .room .front, .room .flip-hint { transition: none; } }
 .room h2 { font-size: 20px; margin: 0 0 8px; }
+/* Heating intensity, top right of the front: outline (none), orange flame (moderate), red flame with a core (strong). */
+.room .front { position: relative; }
+.room .front h2 { padding-right: 48px; }
+.room .heat { position: absolute; top: 18px; right: 18px; width: 40px; height: 40px; border-radius: 50%;
+  display: grid; place-items: center; background: #eef3f3; transition: background .4s; }
+.room .heat svg { width: 24px; height: 24px; overflow: visible; }
+.room .heat .flame { fill: none; stroke: #9fb1b2; stroke-width: 1.6; stroke-linejoin: round; transition: fill .4s, stroke .4s; }
+.room .heat[data-level="1"] { background: #fff1de; }
+.room .heat[data-level="1"] .flame { fill: #f2a23c; stroke: #d9831a; }
+.room .heat[data-level="2"] { background: #fde4dc; }
+.room .heat[data-level="2"] .flame { fill: #e5512b; stroke: #c43d1b; }
+.room .heat[data-level="2"] .core { fill: #ffd166; }
+.room .heat[data-level="2"] svg { transform-origin: 50% 90%; animation: flicker 1.8s ease-in-out infinite; }
+@keyframes flicker { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(.94, 1.06); } }
+@media (prefers-reduced-motion: reduce) { .room .heat[data-level="2"] svg { animation: none; } }
 .room .temperature { font-size: 48px; font-weight: 300; margin: 14px 0 0; letter-spacing: -2px; }
 .room .details { color: #667b7c; font-size: 13px; margin-bottom: 18px; }
 .room .battery { color: #9a3d12; font-size: 13px; margin: -10px 0 18px; }
