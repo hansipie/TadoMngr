@@ -36,4 +36,5 @@ contextBridge.exposeInMainWorld('tado', Object.freeze({
   featureWrite: (homeId, generation, resource, params) => invoke('featureWrite', homeId, generation, resource, params),
   command: (homeId, generation, roomId, command) =>
     invoke('command', homeId, generation, roomId, command),
+  homeAction: (homeId, generation, kind) => invoke('homeAction', homeId, generation, kind),
 }));

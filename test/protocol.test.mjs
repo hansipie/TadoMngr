@@ -250,6 +250,66 @@ for (const generation of ['CLASSIC', 'LINE_X']) {
   });
 }
 
+// Home-wide actions: community-documented endpoints (not in the golden contracts), one request each.
+test('CLASSIC home actions: one overlay request for every controllable heating room, presence lock', async () => {
+  const f = await ready('CLASSIC');
+  const heating = f.rooms.filter(r => r.type === 'HEATING' && r.controllable);
+  assert.ok(heating.length);
+  f.respond(null, 204);
+  const off = await f.client.homeAction(42, 'CLASSIC', 'off');
+  let request = f.requests.at(-1);
+  assert.equal(request.method, 'POST');
+  assert.equal(request.url, 'https://my.tado.com/api/v2/homes/42/overlay');
+  assert.deepEqual(body(request), { overlays: heating.map(r => ({ room: String(r.id),
+    overlay: { setting: { type: 'HEATING', power: 'OFF' }, termination: { typeSkillBasedApp: 'MANUAL' } } })) });
+  assert.deepEqual(off.rooms.map(r => r.id), heating.map(r => r.id));
+  f.respond(null, 204);
+  const boost = await f.client.homeAction(42, 'CLASSIC', 'boost');
+  request = f.requests.at(-1);
+  assert.deepEqual(body(request).overlays[0].overlay, { setting: { type: 'HEATING', power: 'ON', temperature: { celsius: heating[0].scale.max } },
+    termination: { typeSkillBasedApp: 'TIMER', durationInSeconds: 1800 } });
+  assert.equal(boost.rooms[0].celsius, heating[0].scale.max);
+  f.respond(null, 204);
+  await f.client.homeAction(42, 'CLASSIC', 'resume');
+  request = f.requests.at(-1);
+  assert.equal(request.method, 'DELETE');
+  assert.equal(request.url, 'https://my.tado.com/api/v2/homes/42/overlay?rooms=' + heating.map(r => r.id).join(','));
+  assert.equal(request.body, undefined);
+  for (const [kind, presence] of [['away', 'AWAY'], ['home', 'HOME']]) {
+    f.respond(null, 204);
+    await f.client.homeAction(42, 'CLASSIC', kind);
+    request = f.requests.at(-1);
+    assert.equal(request.method, 'PUT');
+    assert.equal(request.url, 'https://my.tado.com/api/v2/homes/42/presenceLock');
+    assert.deepEqual(body(request), { homePresence: presence });
+  }
+});
+
+test('LINE_X home actions use the quick actions', async () => {
+  const f = await ready('LINE_X');
+  for (const [kind, quick] of [['off', 'allOff'], ['resume', 'resumeSchedule'], ['boost', 'boost']]) {
+    f.respond(null, 204);
+    await f.client.homeAction(42, 'LINE_X', kind);
+    const request = f.requests.at(-1);
+    assert.equal(request.method, 'POST');
+    assert.equal(request.url, 'https://hops.tado.com/homes/42/quickActions/' + quick);
+    assert.deepEqual(body(request), {});
+  }
+});
+
+test('home actions validate before sending and never replay', async () => {
+  const f = await ready('CLASSIC');
+  const count = f.requests.length;
+  await rejectsCode(f.client.homeAction(42, 'CLASSIC', 'explode'), 'INVALID_COMMAND');
+  await rejectsCode(f.client.homeAction(43, 'CLASSIC', 'off'), 'HOME_NOT_ALLOWED');
+  assert.equal(f.requests.length, count);
+  f.respond({ secret: 'do-not-echo' }, 401);
+  await assert.rejects(f.client.homeAction(42, 'CLASSIC', 'off'));
+  assert.equal(f.requests.length, count + 1);
+  const g = fixture(); await g.connect();
+  await rejectsCode(g.client.homeAction(42, 'CLASSIC', 'off'), 'SNAPSHOT_REQUIRED');
+});
+
 test('GET 401 refreshes once and attaches the new token', async () => {
   const f = fixture(); await f.connect();
   f.respond({}, 401); f.respond(token('new-synthetic-access')); f.respond({ name: 'Test' });
