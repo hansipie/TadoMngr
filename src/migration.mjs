@@ -15,7 +15,7 @@ const exists = p => stat(p).then(() => true, () => false);
 
 /* Moves the data from the former folder into the current one. Never overwrites a file already there.
    The former folder is renamed "<folder>.migrated" only once everything is written: after a failure it is
-   untouched and the next launch tries again. decrypt(paths) → plaintexts (same order); encrypt(text) → bytes.
+   untouched and the next launch tries again. decrypt(paths) → plaintexts (same order); encrypt(text) → bytes (or a promise of them).
    Returns 'none' (nothing to move) or the list of what was moved. Throws on failure. */
 export async function migrateLegacy({ oldDir, newDir, decrypt, encrypt }) {
   if (path.resolve(oldDir) === path.resolve(newDir) || !(await exists(oldDir))) return 'none';
@@ -37,7 +37,7 @@ export async function migrateLegacy({ oldDir, newDir, decrypt, encrypt }) {
   }
   for (const [i, name] of secrets.entries()) {
     const temporary = path.join(newDir, `${name}.${process.pid}.tmp`);
-    await writeFile(temporary, encrypt(texts[i]), { mode: 0o600 });
+    await writeFile(temporary, await encrypt(texts[i]), { mode: 0o600 });
     await rename(temporary, path.join(newDir, name));
     moved.push(name);
   }

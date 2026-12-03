@@ -50,7 +50,7 @@ export class PairingStore {
     }
     if (!this.available) throw new ProtocolError('LOCAL_STORAGE_UNAVAILABLE');
     let record = null;
-    try { record = validRecord(JSON.parse(this.cipher.decrypt(data))); } catch { /* unreadable or foreign file */ }
+    try { record = validRecord(JSON.parse(await this.cipher.decrypt(data))); } catch { /* unreadable or foreign file */ }
     if (!record) throw new ProtocolError('LOCAL_STORAGE_CORRUPT');
     this.#cache = record;
     return record;
@@ -62,7 +62,7 @@ export class PairingStore {
     if (!valid) throw new ProtocolError('LOCAL_STORAGE_FAILED');
     const temporary = `${this.file}.${process.pid}.tmp`;
     try {
-      await writeFile(temporary, this.cipher.encrypt(JSON.stringify(valid)), { mode: 0o600 });
+      await writeFile(temporary, await this.cipher.encrypt(JSON.stringify(valid)), { mode: 0o600 });
       await rename(temporary, this.file);
     } catch {
       await rm(temporary, { force: true }).catch(() => {});
