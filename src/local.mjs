@@ -72,14 +72,14 @@ export class LocalClient {
     const home = this.#home(homeId);
     const values = await this.link.read();
     const now = this.now();
-    const rooms = this.#entries(home).map(({ id, name, accessory }) => {
+    const rooms = this.#entries(home).map(({ id, name, accessory, devices }) => {
       // The block of the copied tado° programme in force now, at the home's local time.
       const schedule = home?.schedules?.zones?.[id] ?? null;
       const block = currentBlock(schedule, now, home?.timeZone);
       const v = accessory ? values.get(accessory.aid) ?? {} : {};
       const scale = accessory ? localScale(accessory.chars[HAP.targetTemp]) : null;
       const live = roomState(accessory, v);
-      return { id, name: name || `Pièce ${id}`, type: 'HEATING', local: true, ...live,
+      return { id, name: name || `Pièce ${id}`, type: 'HEATING', local: true, ...live, devices,
         manual: v[HAP.targetState] === STATE.HEAT ? true : v[HAP.targetState] === STATE.AUTO ? false : null,
         program: block ? { power: block.power, celsius: block.celsius, until: block.end, from: block.start, dayType: block.dayType } : null,
         programCopiedAt: home?.schedules?.copiedAt ?? null,
@@ -116,8 +116,11 @@ export class LocalClient {
     const bySerial = new Map(accessories.map(a => [a.serial, a]));
     return home
       ? home.zones.filter(z => z.type === 'HEATING').map(zone => ({ id: zone.id, name: zone.name,
-        accessory: bySerial.get(zone.leader) ?? zone.serials.map(s => bySerial.get(s)).find(Boolean) ?? null }))
-      : accessories.map(a => ({ id: a.aid, name: a.name || a.serial, accessory: a }));
+        accessory: bySerial.get(zone.leader) ?? zone.serials.map(s => bySerial.get(s)).find(Boolean) ?? null,
+        // The room's devices from the stored map; whether each is reachable over HomeKit.
+        devices: zone.serials.map(serial => ({ serial, leader: serial === zone.leader, homekit: bySerial.has(serial) })) }))
+      : accessories.map(a => ({ id: a.aid, name: a.name || a.serial, accessory: a,
+        devices: [{ serial: a.serial, leader: true, homekit: true }] }));
   }
 
   async history() { throw new ProtocolError('LOCAL_UNSUPPORTED'); }

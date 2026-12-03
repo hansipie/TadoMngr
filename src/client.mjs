@@ -78,6 +78,20 @@ export function reportDate(value, now = new Date()) {
 }
 
 const instant = value => { const t = Date.parse(value); return Number.isFinite(t) ? t : null; };
+// A device of a classic zone, as listed with the zones (no extra request): only plain, bounded fields.
+const label = value => (typeof value === 'string' ? value.slice(0, 64) : null);
+function deviceOf(device) {
+  const serial = label(device?.serialNo);
+  if (!serial || !/^[A-Z0-9]{6,32}$/.test(serial)) return null;
+  const duties = Array.isArray(device.duties) ? device.duties.filter(d => typeof d === 'string') : [];
+  return { serial, type: label(device.deviceType), firmware: label(String(device.currentFwVersion ?? '')) || null,
+    battery: ['NORMAL', 'LOW'].includes(device.batteryState) ? device.batteryState : null,
+    connected: typeof device.connectionState?.value === 'boolean' ? device.connectionState.value : null,
+    lastSeen: instant(device.connectionState?.timestamp),
+    leader: duties.includes('ZONE_LEADER'), ui: duties.includes('ZONE_UI'),
+    childLock: typeof device.childLockEnabled === 'boolean' ? device.childLockEnabled : null,
+    mounted: label(device.mountingState?.value) };
+}
 const HEAT_LEVELS = { NONE: 0, LOW: 1, MEDIUM: 2, HIGH: 3 };
 
 function points(series, value) {
@@ -287,6 +301,8 @@ export class TadoClient {
           manual: !!state?.overlay, scale: climateControls.scale, controls: climateControls,
           // When the manual command ends (timestamp), null when it lasts until the next command or is unknown.
           until: instant(state?.overlay?.termination?.projectedExpiry ?? state?.overlay?.termination?.expiry),
+          // The devices of the zone, from the zone list already read.
+          devices: (Array.isArray(zone.devices) ? zone.devices : []).map(deviceOf).filter(Boolean),
           // The home's presence as the zone applies it (HOME / AWAY): free with the reading, unlike /state.
           away: state?.tadoMode === 'AWAY' ? true : state?.tadoMode === 'HOME' ? false : null,
           acMode: state?.setting?.mode, fanLevel: state?.setting?.fanLevel,
