@@ -104,19 +104,15 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: #
 .home-actions > button { display: inline-flex; align-items: center; gap: 9px; padding: 11px 18px; border-radius: 12px; min-height: 48px; }
 .home-icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .home-presence[aria-pressed="true"] { background: #fff3e3; border-color: #e5912a; color: #8a4d0b; }
-.home-switch { font-weight: 600; }
-.home-switch-off, .home-switch-on { color: #8a9a9b; transition: color .2s; }
-.home-switch[aria-checked="false"] .home-switch-off, .home-switch[aria-checked="true"] .home-switch-on { color: #233739; }
-.home-switch-track { position: relative; width: 42px; height: 24px; border-radius: 12px; background: #788687; transition: background .2s; flex: none; }
-.home-switch[aria-checked="true"] .home-switch-track { background: #1a9680; }
-.home-switch-thumb { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: white;
-  box-shadow: 0 1px 3px rgb(35 55 57 / .3); transition: transform .2s; }
-.home-switch[aria-checked="true"] .home-switch-thumb { transform: translateX(18px); }
+.home-power { min-width: 150px; justify-content: center; }
+.home-power[data-next="off"] { color: #4f5d5e; }
+.home-power[data-next="off"]:hover:not(:disabled) { background: #eef1f1; border-color: #788687; }
+.home-power[data-next="resume"] { background: #007d70; color: white; border-color: #007d70; }
+.home-power[data-next="resume"]:hover:not(:disabled) { background: #00675d; }
 .home-boost { color: #b0451c; }
 .home-boost .home-icon { fill: #f4a23c; stroke: #d9601f; }
 .home-boost small { font-weight: 500; color: #8a6b5e; font-size: 12px; }
 .home-boost:hover:not(:disabled) { background: #fff1e8; border-color: #e5772e; }
-@media (prefers-reduced-motion: reduce) { .home-switch-track, .home-switch-thumb { transition: none; } }
 /* Heating intensity, top right of the front: outline (none), orange flame (moderate), red flame with a core (strong). */
 .room .front { position: relative; }
 .room .front h2 { padding-right: 48px; }
