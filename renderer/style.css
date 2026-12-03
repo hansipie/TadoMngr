@@ -23,7 +23,24 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: #
 #message.error { color: #a02b26; }
 #welcome { padding: 36px; border-radius: 18px; background: #e4efec; max-width: 720px; }
 #rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
-.room { background: white; border: 1px solid #e0e8e8; border-radius: 18px; padding: 24px; box-shadow: 0 5px 20px #173a3905; }
+/* Room card: the front shows the state; a controllable card flips over to its back, which holds the controls.
+   Both faces sit in the same grid cell, so the card takes the height of the taller one. */
+.room { perspective: 1400px; }
+.room .flip { display: grid; height: 100%; transform-style: preserve-3d; transition: transform .6s cubic-bezier(.4, .2, .2, 1); }
+.room.flipped .flip { transform: rotateY(180deg); }
+.room .face { grid-area: 1 / 1; backface-visibility: hidden; -webkit-backface-visibility: hidden;
+  background: white; border: 1px solid #e0e8e8; border-radius: 18px; padding: 24px; box-shadow: 0 5px 20px #173a3905; }
+.room .back { transform: rotateY(180deg); display: flex; flex-direction: column; margin: 0; }
+.room.controllable .front { cursor: pointer; transition: border-color .2s, box-shadow .2s; }
+.room.controllable .front:hover { border-color: #019f8c; box-shadow: 0 8px 24px #173a3912; }
+.room.controllable .front:focus-visible { outline: 3px solid #eead37; outline-offset: 3px; }
+.room .flip-hint { margin: 0; color: #247268; font-size: 12px; font-weight: 600; opacity: 0; transition: opacity .2s; }
+.room.controllable .front:hover .flip-hint, .room.controllable .front:focus-visible .flip-hint { opacity: 1; }
+.room .readonly { margin: 0; color: #667b7c; font-size: 13px; }
+.room .back .buttons { margin-top: auto; padding-top: 20px; }
+.room .back button.cancel { margin-top: 10px; border-color: transparent; background: transparent; color: #4d6163; font-size: 13px; }
+.room .back button.cancel:hover:not(:disabled) { background: #f0f4f4; border-color: #c8d8d8; }
+@media (prefers-reduced-motion: reduce) { .room .flip, .room .front, .room .flip-hint { transition: none; } }
 .room h2 { font-size: 20px; margin: 0 0 8px; }
 .room .temperature { font-size: 48px; font-weight: 300; margin: 14px 0 0; letter-spacing: -2px; }
 .room .details { color: #667b7c; font-size: 13px; margin-bottom: 18px; }
@@ -32,7 +49,7 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: #
 .room label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 10px 0; }
 .room input { width: 90px; }
 .room select { max-width: 190px; }
-.room .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.room .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .room .buttons button { flex: 1; font-size: 13px; }
 footer { margin-top: 35px; line-height: 1.8; font-size: 12px; }
 .tabs { display: flex; gap: 0; }
