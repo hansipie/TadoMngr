@@ -20,6 +20,8 @@ const reading = value => {
   const number = value?.celsius ?? value?.value;
   return Number.isFinite(number) ? number : null;
 };
+// Heating power the room's valves are asked for, 0–100 %; null when tado° gives none.
+const percent = value => (Number.isFinite(value) && value >= 0 && value <= 100 ? value : null);
 
 export function termination(mode, seconds) {
   if (!['MANUAL', 'NEXT_TIME_BLOCK', 'TADO_MODE', 'TIMER'].includes(mode)) {
@@ -235,6 +237,7 @@ export class TadoClient {
         current: reading(room.sensorDataPoints?.insideTemperature),
         humidity: room.sensorDataPoints?.humidity?.percentage ?? null,
         target: reading(room.setting?.temperature), power: room.setting?.power,
+        heatingPower: percent(room.heatingPower?.percentage),
         manual: !!room.manualControlTermination,
         scale: { min: 5, max: 30, step: 0.1 },
         controls: controls('HEATING', { type: 'HEATING', temperatures: { celsius: { min: 5, max: 30, step: 0.1 } } }),
@@ -270,6 +273,7 @@ export class TadoClient {
           current: reading(state?.sensorDataPoints?.insideTemperature),
           humidity: state?.sensorDataPoints?.humidity?.percentage ?? null,
           target: reading(state?.setting?.temperature), power: state?.setting?.power,
+          heatingPower: percent(state?.activityDataPoints?.heatingPower?.percentage),
           manual: !!state?.overlay, scale: climateControls.scale, controls: climateControls,
           acMode: state?.setting?.mode, fanLevel: state?.setting?.fanLevel,
           verticalSwing: state?.setting?.verticalSwing, horizontalSwing: state?.setting?.horizontalSwing,
