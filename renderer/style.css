@@ -48,6 +48,28 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: #
 .room.off .front .temperature { color: #788687; }
 .room.off .front .badge { background: #e1e6e6; color: #566364; }
 .room.off .front .details { color: #5f6d6e; }
+/* Setpoint knob (potentiometer) on the back of the card. */
+.room .setpoint { display: grid; justify-items: center; gap: 2px; margin: 4px 0 6px; }
+.room .setpoint-title { justify-self: start; font-weight: 600; }
+.knob { --knob-tone: #1a9680; position: relative; width: 170px; aspect-ratio: 1; touch-action: none; cursor: grab;
+  border-radius: 50%; user-select: none; }
+.knob.turning { cursor: grabbing; }
+.knob:focus-visible { outline: 3px solid #eead37; outline-offset: 4px; }
+.knob[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.knob svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.knob-track, .knob-fill { fill: none; stroke-width: 9; stroke-linecap: round; }
+.knob-track { stroke: #e3eaea; }
+.knob-fill { stroke: var(--knob-tone); transition: stroke .3s; }
+.knob-body { fill: white; stroke: #d5e0e0; stroke-width: 1; filter: drop-shadow(0 3px 5px rgb(35 55 57 / .14)); }
+.knob:hover .knob-body { stroke: #b9cbcb; }
+.knob-pointer circle { fill: var(--knob-tone); transition: fill .3s; }
+.knob-reading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 2px;
+  pointer-events: none; font-variant-numeric: tabular-nums; }
+.knob-number { font-size: 26px; font-weight: 600; letter-spacing: -1px; }
+.knob-unit { font-size: 13px; color: #667b7c; margin: -10px 0 0 1px; }
+.knob-bounds { position: absolute; left: 14%; right: 14%; bottom: 2%; display: flex; justify-content: space-between;
+  font-size: 11px; color: #667b7c; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .knob-fill, .knob-pointer circle { transition: none; } }
 /* Heating intensity, top right of the front: outline (none), orange flame (moderate), red flame with a core (strong). */
 .room .front { position: relative; }
 .room .front h2 { padding-right: 48px; }
