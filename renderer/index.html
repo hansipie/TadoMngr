@@ -28,6 +28,7 @@
       <div class="tabs" role="tablist" aria-label="Vue">
         <button id="tab-rooms" role="tab" aria-selected="true" aria-controls="rooms">Pièces</button>
         <button id="tab-history" role="tab" aria-selected="false" aria-controls="history">Historique</button>
+        <button id="tab-devices" role="tab" aria-selected="false" aria-controls="devices">Appareils</button>
       </div>
       <button id="refresh">Actualiser</button><span class="hint" id="refresh-cost"></span>
     </div>
@@ -93,6 +94,7 @@
       </div></div>
       <p>Sans « Rester connecté », les jetons restent en mémoire et sont oubliés à la fermeture. Aucune commande n’est envoyée sans confirmation.</p></section>
     <section id="rooms" aria-label="Pièces"></section>
+    <section id="devices" aria-label="Appareils par pièce" hidden></section>
     <section id="history" aria-label="Historique des sondes" hidden>
       <div class="history-bar">
         <button id="day-prev" aria-label="Jour précédent">‹</button>

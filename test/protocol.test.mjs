@@ -324,6 +324,27 @@ test('snapshots give the end of a manual command and the presence a classic zone
   assert.equal(xRoom.away, undefined);
 });
 
+test('classic snapshots list each room\'s devices from the zones, without another request', async () => {
+  const f = fixture(); await f.connect();
+  const zones = structuredClone(contract.classic.zonesResponse);
+  zones[0].devices = [
+    { deviceType: 'VA02', serialNo: 'VA1234567890', currentFwVersion: '57.4', batteryState: 'LOW',
+      connectionState: { value: false, timestamp: '2030-01-01T09:00:00Z' }, duties: ['ZONE_LEADER', 'ZONE_DRIVER'],
+      childLockEnabled: true, mountingState: { value: 'CALIBRATED' } },
+    { deviceType: 'RU02', serialNo: 'RU0987654321', batteryState: 'NORMAL', connectionState: { value: true }, duties: ['ZONE_UI'] },
+    { deviceType: 'VA02', serialNo: 'not a serial', duties: [] },
+  ];
+  f.respond(zones); f.respond(contract.classic.statesResponse); f.respond(contract.classic.capabilitiesResponse);
+  const [room] = await f.client.snapshot(42, 'CLASSIC');
+  assert.equal(f.requests.length, 4);
+  assert.deepEqual(room.devices, [
+    { serial: 'VA1234567890', type: 'VA02', firmware: '57.4', battery: 'LOW', connected: false,
+      lastSeen: Date.parse('2030-01-01T09:00:00Z'), leader: true, ui: false, childLock: true, mounted: 'CALIBRATED' },
+    { serial: 'RU0987654321', type: 'RU02', firmware: null, battery: 'NORMAL', connected: true,
+      lastSeen: null, leader: false, ui: true, childLock: null, mounted: null },
+  ]);
+});
+
 test('home actions validate before sending and never replay', async () => {
   const f = await ready('CLASSIC');
   const count = f.requests.length;

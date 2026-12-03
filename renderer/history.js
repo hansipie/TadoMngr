@@ -462,10 +462,15 @@ function shiftDay(delta) {
   run(loadHistory);
 }
 
-function showView(history) {
-  $('rooms').hidden = history; $('history').hidden = !history;
-  $('tab-rooms').setAttribute('aria-selected', String(!history));
-  $('tab-history').setAttribute('aria-selected', String(history));
+// view: 'rooms', 'history' or 'devices' (true / false: history / rooms).
+function showView(view) {
+  const name = view === true ? 'history' : view === false ? 'rooms' : view;
+  const history = name === 'history';
+  for (const id of ['rooms', 'history', 'devices']) {
+    $(id).hidden = id !== name;
+    $('tab-' + id).setAttribute('aria-selected', String(id === name));
+  }
+  if (name === 'devices') renderDevices();
   updateHistoryCost();
   if (history && !historyData) run(loadHistory);
   else if (history && liveDirty) scheduleLiveRedraw();
@@ -485,6 +490,7 @@ function resetHistory() {
 })();
 $('tab-rooms').addEventListener('click', () => showView(false));
 $('tab-history').addEventListener('click', () => showView(true));
+$('tab-devices').addEventListener('click', () => showView('devices'));
 $('history-load').addEventListener('click', () => { if ($('day').reportValidity()) run(loadHistory); });
 $('day-prev').addEventListener('click', () => shiftDay(-1));
 $('day-next').addEventListener('click', () => shiftDay(1));
