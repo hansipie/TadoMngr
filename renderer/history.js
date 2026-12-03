@@ -1,6 +1,6 @@
 /* Historique des sondes : une carte par pièce, axes temporels communs et curseur synchronisé.
    Aucune donnée réseau ici : tout passe par window.tado.history (dayReport côté processus principal). */
-const SVG_NS = 'http://www.w3.org/2000/svg';
+// SVG_NS comes from app.js, loaded first: the page's scripts share one global scope, a second declaration would stop this one.
 const COLORS = { temperature: '#257de0', target: '#f47230', humidity: '#00b894', heat: '#f47230',
   grid: '#e3eaea', axis: '#8a9b9c', text: '#4d6163' };
 const HEAT_OPACITY = [0, 0.3, 0.6, 1];

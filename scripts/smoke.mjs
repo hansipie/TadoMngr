@@ -23,7 +23,9 @@ try {
     localStatus: await window.tado.localStatus(),
     methods: [...document.querySelectorAll('input[name="method"]')].map(input => input.value),
     csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]').content,
-    unauthorizedCommand: await window.tado.command(42, 'CLASSIC', 7, {action:'invalid'})
+    unauthorizedCommand: await window.tado.command(42, 'CLASSIC', 7, {action:'invalid'}),
+    // The page's scripts share one global scope: a name declared twice stops a whole script. One function of each.
+    scripts: [typeof renderRooms, typeof updateHistoryCost, typeof renderQuota]
   }))()`);
   assert.equal(result.title, 'Tado° Manager');
   assert.equal(result.loginVisible, true);
@@ -44,6 +46,7 @@ try {
   assert.equal(result.unauthorizedCommand.ok, false);
   assert.equal(result.unauthorizedCommand.error.code, 'INVALID_COMMAND');
   assert.ok(result.csp.includes("connect-src 'none'"));
+  assert.deepEqual(result.scripts, ['function', 'function', 'function'], 'a page script did not load');
   const prefs = win.webContents.getLastWebPreferences();
   assert.equal(prefs.sandbox, true);
   assert.equal(prefs.contextIsolation, true);
