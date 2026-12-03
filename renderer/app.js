@@ -125,8 +125,11 @@ function applyLive({ source, updatedAt, rooms: values }) {
     // An offline reading never hides the last cloud values.
     if (!patch.online && !room.local) continue;
     const before = room.current;
+    // In cloud mode, a value the bridge does not have (null: not exposed in HomeKit, or not read yet) never hides
+    // the cloud's.
     for (const key of LIVE_FIELDS) {
-      if (key in patch && (room.local || !['online', 'homekitMode', 'lowBattery'].includes(key))) room[key] = patch[key];
+      if (!(key in patch)) continue;
+      if (room.local || (patch[key] !== null && !['online', 'homekitMode', 'lowBattery'].includes(key))) room[key] = patch[key];
     }
     const card = $('rooms').querySelector(`article[data-room="${room.id}"]`);
     if (!card) continue;
