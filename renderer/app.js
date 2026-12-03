@@ -137,7 +137,7 @@ function applyLive({ source, updatedAt, rooms: values }) {
     const card = $('rooms').querySelector(`article[data-room="${room.id}"]`);
     if (!card) continue;
     card.querySelector('.temperature').textContent = numeric(room.current) + ' °C';
-    paintCard(card, room.current);
+    paintCard(card, room);
     card.querySelector('.details').textContent = detailsText(room);
     card.querySelector('.heat')?.replaceWith(heatIcon(room));
     if (room.local) card.querySelector('.badge').textContent = badgeText(room);
@@ -250,8 +250,11 @@ function toneOf(celsius) {
   const [[t0, a], [t1, b]] = [TONE_STOPS[i], TONE_STOPS[i + 1]];
   return mixRgb(a, b, (c - t0) / (t1 - t0));
 }
-function paintCard(card, celsius) {
-  const tone = toneOf(celsius);
+// A room switched off is greyed: no temperature colour, whatever it reads.
+function paintCard(card, room) {
+  const off = room.power === 'OFF';
+  card.classList.toggle('off', off);
+  const tone = off ? null : toneOf(room.current);
   for (const [name, value] of tone ? [
     ['--tint', `rgb(${mixRgb([255, 255, 255], tone, .13)})`],
     ['--edge', `rgb(${mixRgb([255, 255, 255], tone, .42)})`],
@@ -278,7 +281,7 @@ function renderRooms() {
   for (const room of rooms) {
     const card = node('article', undefined, 'room');
     card.dataset.room = String(room.id);
-    paintCard(card, room.current);
+    paintCard(card, room);
     const inner = node('div', undefined, 'flip');
     const front = node('div', undefined, 'face front');
     front.append(heatIcon(room), node('h2', room.name || 'Pièce ' + room.id), node('span', badgeText(room), 'badge'),
