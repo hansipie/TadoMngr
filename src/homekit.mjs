@@ -103,9 +103,28 @@ export class HomeKitLink extends EventEmitter {
   // "aid.iid" → [aid, short type] for the characteristics Tado° Manager uses, and their last known values.
   #index = new Map();
   #values = new Map();
-  constructor({ lib = null, discoveryMs = 6000 } = {}) {
+  constructor({ lib = null, discoveryMs = 6000, exchangeMs = 12000 } = {}) {
     super();
-    this.lib = lib; this.discoveryMs = discoveryMs;
+    this.lib = lib; this.discoveryMs = discoveryMs; this.exchangeMs = exchangeMs;
+  }
+
+  /* The bridge can drop a connection without closing it: hap-controller then waits for an answer forever, and
+     everything queued behind it (interface, autopilot) waits too. Every exchange has a deadline. Past it, the
+     client's connections are closed (the next exchange opens a fresh one) and, for the open session, the event
+     subscription is reported lost. The caller turns the rejection into its own error code. */
+  async #within(client, exchange) {
+    let timer, late = false;
+    const deadline = new Promise(resolve => {
+      timer = setTimeout(() => { late = true; resolve(); }, this.exchangeMs);
+      timer.unref?.();
+    });
+    try {
+      const result = await Promise.race([exchange, deadline]);
+      if (!late) return result;
+    } finally { clearTimeout(timer); }
+    await client.close().catch(() => {});
+    if (this.#client === client) this.emit('lost');
+    throw new Error('HomeKit exchange timed out');
   }
   get #hap() { return this.lib ?? hapController(); }
   get connected() { return !!this.#client; }
@@ -145,7 +164,7 @@ export class HomeKitLink extends EventEmitter {
     if (!localAddress(address)) throw new ProtocolError('INVALID_ADDRESS');
     const client = new this.#hap.HttpClient(id ?? 'UNKNOWN', address, port(p));
     try {
-      await client.pairSetup(code);
+      await this.#within(client, client.pairSetup(code));
       const pairingData = client.getLongTermData();
       if (!pairingData?.AccessoryPairingID) throw new ProtocolError('LOCAL_PAIRING_FAILED');
       // hap-controller keeps the accessory pairing id hex-encoded (the ASCII form is XX:XX:XX:XX:XX:XX).
@@ -167,7 +186,7 @@ export class HomeKitLink extends EventEmitter {
       { usePersistentConnections: true });
     let accessories;
     try {
-      accessories = parseAccessories(await client.getAccessories());
+      accessories = parseAccessories(await this.#within(client, client.getAccessories()));
     } catch (error) {
       await client.close().catch(() => {});
       throw error instanceof ProtocolError ? error : new ProtocolError('LOCAL_UNREACHABLE');
@@ -197,7 +216,7 @@ export class HomeKitLink extends EventEmitter {
     if (!keys.length) return values;
     const client = this.#client;
     let raw;
-    try { raw = await client.getCharacteristics(keys); }
+    try { raw = await this.#within(client, client.getCharacteristics(keys)); }
     catch { throw new ProtocolError('LOCAL_UNREACHABLE'); }
     for (const c of Array.isArray(raw?.characteristics) ? raw.characteristics : []) {
       const target = this.#index.get(`${Number(c?.aid)}.${Number(c?.iid)}`);
@@ -217,7 +236,8 @@ export class HomeKitLink extends EventEmitter {
       if (c?.events && c.readable) keys.push(key);
     }
     if (!keys.length) return false;
-    try { await this.#client.subscribeCharacteristics(keys); }
+    const client = this.#client;
+    try { await this.#within(client, client.subscribeCharacteristics(keys)); }
     catch { throw new ProtocolError('LOCAL_EVENTS_FAILED'); }
     return true;
   }
@@ -246,7 +266,8 @@ export class HomeKitLink extends EventEmitter {
       payload[`${aid}.${c.iid}`] = value;
     }
     let result;
-    try { result = await this.#client.setCharacteristics(payload); }
+    const client = this.#client;
+    try { result = await this.#within(client, client.setCharacteristics(payload)); }
     catch { throw new ProtocolError('LOCAL_WRITE_FAILED'); }
     const refused = (Array.isArray(result?.characteristics) ? result.characteristics : []).some(c => c?.status && c.status !== 0);
     if (refused) throw new ProtocolError('LOCAL_WRITE_FAILED');
@@ -257,7 +278,7 @@ export class HomeKitLink extends EventEmitter {
     const client = this.#client ?? new this.#hap.HttpClient(record.bridge.id, record.bridge.address,
       port(record.bridge.port), record.pairingData);
     const open = !!this.#client;
-    try { await client.removePairing(record.pairingData.iOSDevicePairingID); }
+    try { await this.#within(client, client.removePairing(record.pairingData.iOSDevicePairingID)); }
     catch { throw new ProtocolError('LOCAL_UNREACHABLE'); }
     finally {
       await client.close().catch(() => {}); this.#client = null; this.#accessories = []; this.#values = new Map();
