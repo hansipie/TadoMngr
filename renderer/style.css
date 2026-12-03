@@ -70,6 +70,30 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: #
 .knob-bounds { position: absolute; left: 14%; right: 14%; bottom: 2%; display: flex; justify-content: space-between;
   font-size: 11px; color: #667b7c; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .knob-fill, .knob-pointer circle { transition: none; } }
+/* Duration slider under the knob: 0 → 12 h, then "sans limite"; the "prochain créneau" marker attracts the thumb. */
+.room .duration { display: grid; gap: 4px; margin: 6px 0 2px; }
+.span-slider { --value: 0; position: relative; padding: 0 9px; touch-action: none; cursor: pointer; border-radius: 10px; outline: none; }
+.span-slider:focus-visible { outline: 3px solid #eead37; outline-offset: 3px; }
+.span-slider[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.span-readout { margin: 0 0 32px; font-size: 13px; color: #233739; min-height: 18px; }
+.span-track { position: relative; height: 6px; border-radius: 3px;
+  background: linear-gradient(90deg, #e3eaea 84%, transparent 84%, transparent 86%, #e3eaea 86%); }
+.span-fill { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--value) * 100%); border-radius: 3px; background: #1a9680; }
+.span-thumb { position: absolute; top: 50%; left: calc(var(--value) * 100%); width: 20px; height: 20px; border-radius: 50%;
+  transform: translate(-50%, -50%); background: white; border: 2px solid #1a9680; box-shadow: 0 2px 5px rgb(35 55 57 / .2);
+  transition: left .15s ease-out; }
+.span-slider.dragging .span-thumb { transition: left .06s linear; }
+.span-marker { position: absolute; top: -6px; bottom: -6px; left: calc(var(--at) * 100%); width: 3px; margin-left: -1.5px;
+  border-radius: 2px; background: #e5912a; }
+.span-marker-label { position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%); white-space: nowrap;
+  font-size: 11px; font-weight: 600; color: #a5600f; background: #fff3e3; border-radius: 6px; padding: 1px 6px; }
+.span-marker.active .span-marker-label { background: #e5912a; color: white; }
+.span-marker[data-side="start"] .span-marker-label { left: -2px; transform: none; }
+.span-marker[data-side="end"] .span-marker-label { left: auto; right: -2px; transform: none; }
+.span-ticks { position: relative; height: 16px; margin-top: 6px; font-size: 11px; color: #667b7c; }
+.span-ticks span { position: absolute; left: calc(var(--at) * 100%); transform: translateX(-50%); }
+.span-ticks .span-infinity { font-size: 15px; line-height: 1; }
+@media (prefers-reduced-motion: reduce) { .span-thumb, .span-slider.dragging .span-thumb { transition: none; } }
 /* Heating intensity, top right of the front: outline (none), orange flame (moderate), red flame with a core (strong). */
 .room .front { position: relative; }
 .room .front h2 { padding-right: 48px; }
