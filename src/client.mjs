@@ -298,6 +298,13 @@ export class TadoClient {
     return rooms;
   }
 
+  // Names for the confirmations: the home and the room as tado° calls them, their number when they are not known.
+  names(homeId, generation, roomId) {
+    const room = roomId === undefined ? null : this.#rooms.get(`${homeId}:${generation}`)?.find(r => r.id === roomId);
+    return { home: this.#homeNames.get(homeId) || `Maison ${homeId}`,
+      room: roomId === undefined ? null : (typeof room?.name === 'string' && room.name) || `Pièce ${roomId}` };
+  }
+
   // Last room map read from the cloud for a classic home; validated again before it is stored.
   zoneMap(homeId) {
     const zones = this.#zoneMaps.get(homeId);

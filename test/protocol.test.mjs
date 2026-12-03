@@ -297,6 +297,17 @@ test('LINE_X home actions use the quick actions', async () => {
   }
 });
 
+test('confirmations name the home and the room, falling back on their numbers', async () => {
+  const f = await ready('CLASSIC');
+  const room = f.rooms[0];
+  assert.deepEqual(f.client.names(42, 'CLASSIC', room.id), { home: 'Maison 42', room: room.name });
+  assert.deepEqual(f.client.names(42, 'CLASSIC', 999), { home: 'Maison 42', room: 'Pièce 999' });
+  assert.deepEqual(f.client.names(42, 'CLASSIC'), { home: 'Maison 42', room: null });
+  f.respond({ id: 42, name: 'Chez nous', generation: 'PRE_LINE_X' });
+  await f.client.homes();
+  assert.equal(f.client.names(42, 'CLASSIC', room.id).home, 'Chez nous');
+});
+
 test('home actions validate before sending and never replay', async () => {
   const f = await ready('CLASSIC');
   const count = f.requests.length;
