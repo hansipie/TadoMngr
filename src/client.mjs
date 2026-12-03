@@ -57,6 +57,10 @@ export function heatingPayload(generation, { power, temperature, mode, seconds }
   };
 }
 
+// Home-wide actions; a boost lasts as long as tado° X's own (30 min).
+export const HOME_ACTIONS = Object.freeze(['away', 'home', 'off', 'resume', 'boost']);
+export const BOOST_SECONDS = 1800;
+
 const HISTORY_DAYS = 366;
 const pad = n => String(n).padStart(2, '0');
 export const localDate = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -155,7 +159,7 @@ export class TadoClient {
      { requests, atLeast } — atLeast when part of the cost is not knowable yet (first read). */
   cost(action, args = [], now = new Date()) {
     const [homeId, generation] = args;
-    if (action === 'command') return { requests: 1, atLeast: false };
+    if (action === 'command' || action === 'homeAction') return { requests: 1, atLeast: false };
     if (action === 'homes') return { requests: 1, atLeast: true };
     const rooms = this.#rooms.get(`${homeId}:${generation}`);
     if (action === 'snapshot') {
@@ -279,6 +283,8 @@ export class TadoClient {
           // When the programme starts its next block (timestamp, null when tado° gives none): the end of NEXT_TIME_BLOCK.
           nextBlockAt: instant(state?.nextTimeBlock?.start ?? state?.nextScheduleChange?.start),
           manual: !!state?.overlay, scale: climateControls.scale, controls: climateControls,
+          // The home's presence as the zone applies it (HOME / AWAY): free with the reading, unlike /state.
+          away: state?.tadoMode === 'AWAY' ? true : state?.tadoMode === 'HOME' ? false : null,
           acMode: state?.setting?.mode, fanLevel: state?.setting?.fanLevel,
           verticalSwing: state?.setting?.verticalSwing, horizontalSwing: state?.setting?.horizontalSwing,
           light: state?.setting?.light });
@@ -356,6 +362,39 @@ export class TadoClient {
       result.push({ id: room.id, name: room.name, ...report });
     }
     return result;
+  }
+
+  /* Actions on the whole home, one request each: presence (away / home, a presence lock), every heating room off
+     (until the next command), back on its programme, or boosted (its maximum for BOOST_SECONDS). tado° X has quick
+     actions for the last three; a classic home takes one overlay request for all its rooms. Only the controllable
+     heating rooms of the last reading are concerned; they are returned, with the setpoint applied, for the page. */
+  async homeAction(homeId, generation, kind) {
+    const home = await this.#home(homeId, generation);
+    if (!HOME_ACTIONS.includes(kind)) throw new ProtocolError('INVALID_COMMAND');
+    const rooms = this.#rooms.get(`${homeId}:${generation}`);
+    if (!rooms) throw new ProtocolError('SNAPSHOT_REQUIRED');
+    if (kind === 'away' || kind === 'home') {
+      await this.#request(API.classic, `${home}/presenceLock`, { method: 'PUT', body: { homePresence: kind === 'away' ? 'AWAY' : 'HOME' } });
+      return { rooms: [] };
+    }
+    const heating = rooms.filter(r => r.type === 'HEATING' && r.controllable);
+    if (!heating.length) throw new ProtocolError('ROOM_NOT_CONTROLLABLE');
+    const touched = heating.map(r => ({ id: r.id, celsius: kind === 'boost' ? r.scale?.max ?? null : null }));
+    if (generation === 'LINE_X') {
+      const quick = { off: 'allOff', resume: 'resumeSchedule', boost: 'boost' }[kind];
+      await this.#request(API.lineX, `${home}/quickActions/${quick}`, { method: 'POST', body: {} });
+      return { rooms: touched };
+    }
+    if (kind === 'resume') {
+      await this.#request(API.classic, `${home}/overlay?rooms=${heating.map(r => id(r.id, true)).join(',')}`, { method: 'DELETE' });
+      return { rooms: touched };
+    }
+    const overlays = heating.map(room => ({ room: String(id(room.id, true)), overlay: kind === 'off'
+      ? { setting: climateSetting(room, { power: 'OFF' }), termination: termination('MANUAL') }
+      : { setting: climateSetting(room, { power: 'ON', temperature: room.controls.scale.max }),
+        termination: termination('TIMER', BOOST_SECONDS) } }));
+    await this.#request(API.classic, `${home}/overlay`, { method: 'POST', body: { overlays } });
+    return { rooms: touched };
   }
 
   async command(homeId, generation, roomId, command) {

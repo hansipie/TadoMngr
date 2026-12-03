@@ -255,6 +255,22 @@ Extinction :
 
 La température vaut ici **`null`**, différence à conserver par rapport au classique. Retour au programme : `POST .../resumeSchedule` avec le corps JSON **`{}`**.
 
+## 6 bis. Actions sur toute la maison (documentation communautaire)
+
+Ces appels ne viennent pas de l’application 10.12.0 analysée : ils suivent la documentation communautaire
+(spécification OpenAPI kritsel/tado-openapispec-v2, PyTado) et restent **à valider sur une installation réelle**.
+Chacun coûte une requête et passe par une confirmation native.
+
+| Action | Classique (`my.tado.com/api/v2`) | tado° X (`hops.tado.com`) |
+|---|---|---|
+| Mode absent / présent | `PUT /homes/{id}/presenceLock` `{"homePresence":"AWAY"\|"HOME"}` | idem (API classique) |
+| Tout éteindre | `POST /homes/{id}/overlay` `{"overlays":[{"room":"<id>","overlay":{setting OFF, termination MANUAL}}]}` | `POST /homes/{id}/quickActions/allOff` `{}` |
+| Tout sur programme | `DELETE /homes/{id}/overlay?rooms=<id>,<id>` | `POST /homes/{id}/quickActions/resumeSchedule` `{}` |
+| Boost | `POST /homes/{id}/overlay`, chaque pièce à son maximum, `TIMER` 1800 s | `POST /homes/{id}/quickActions/boost` `{}` |
+
+Seules les pièces de chauffage pilotables de la dernière lecture sont visées. L’état « absent » d’une maison
+classique se lit sans requête supplémentaire dans `zoneStates` (`tadoMode`) ; pour tado° X il reste inconnu.
+
 ## 7. Erreurs, cadence et sécurité des commandes
 
 Les règles suivantes sont des choix Tado° Manager, sauf mention contraire :

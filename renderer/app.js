@@ -645,7 +645,76 @@ function renderRooms() {
     });
     $('rooms').append(card);
   }
+  if (!localMode && rooms.some(r => r.controllable)) $('rooms').append(homeBar());
   lock();
+}
+
+/* Home-wide actions, under the cards (cloud mode only: presence and the grouped commands are tado° services).
+   Three controls side by side: away / back home, the OFF ⇄ Programme switch, and Boost. Each is one request,
+   confirmed natively. Their state comes from the last reading (and what an acknowledged action changed): the home
+   is away when its rooms say so (classic homes; unknown on tado° X until an action), "OFF" when every controllable
+   heating room is off. */
+const heatingRooms = () => rooms.filter(r => r.controllable && (r.type ?? 'HEATING') === 'HEATING');
+function homeIcon(paths) {
+  const svg = svgNode('svg', { viewBox: '0 0 24 24', class: 'home-icon', 'aria-hidden': 'true' });
+  for (const d of paths) svg.append(svgNode('path', { d }));
+  return svg;
+}
+function homeBar() {
+  const bar = node('div', undefined, 'home-actions');
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', 'Toute la maison');
+  const away = rooms.some(r => r.away === true);
+  const presence = node('button', undefined, 'home-presence');
+  presence.type = 'button';
+  presence.setAttribute('aria-pressed', String(away));
+  presence.append(homeIcon(away ? ['M3 11 12 4l9 7', 'M5 10v10h14V10', 'M10 20v-6h4v6']
+    : ['M3 11 12 4l9 7', 'M5 10v10h8', 'M15 16h7', 'M19 13l3 3-3 3']),
+  node('span', away ? 'Retour à la maison' : 'Passer en mode absent'));
+  presence.title = away ? 'La maison est en mode absent' : 'Toutes les pièces passent sur leur réglage « absent »';
+  presence.addEventListener('click', () => homeAction(away ? 'home' : 'away'));
+
+  const heating = heatingRooms();
+  const allOff = heating.length > 0 && heating.every(r => r.power === 'OFF');
+  const toggle = node('button', undefined, 'home-switch');
+  toggle.type = 'button';
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-checked', String(!allOff));
+  toggle.setAttribute('aria-label', 'Toutes les pièces sur leur programme (sinon éteintes)');
+  const track = node('span', undefined, 'home-switch-track');
+  track.append(node('span', undefined, 'home-switch-thumb'));
+  toggle.append(node('span', 'OFF', 'home-switch-off'), track, node('span', 'Programme', 'home-switch-on'));
+  toggle.title = allOff ? 'Toutes les pièces sont éteintes : remettre leur programme' : 'Éteindre toutes les pièces';
+  toggle.addEventListener('click', () => homeAction(allOff ? 'resume' : 'off'));
+
+  const boost = node('button', undefined, 'home-boost');
+  boost.type = 'button';
+  boost.append(homeIcon(['M13 2 4 14h7l-1 8 9-12h-7z']), node('span', 'Boost'), node('small', '30 min · max'));
+  boost.title = 'Toutes les pièces à leur maximum pendant 30 minutes';
+  boost.addEventListener('click', () => homeAction('boost'));
+  bar.append(presence, toggle, boost);
+  return bar;
+}
+function homeAction(kind) {
+  return run(async () => {
+    const result = await call('homeAction', activeHome.id, activeHome.generation, kind);
+    if (result.cancelled) { say('Commande annulée.'); return; }
+    say('Commande envoyée. Actualisez pour vérifier son application.');
+    // No new reading (quota): the cards show what the acknowledged action changed.
+    if (kind === 'away' || kind === 'home') for (const room of rooms) room.away = kind === 'away';
+    for (const { id, celsius } of result.rooms ?? []) {
+      const room = rooms.find(r => r.id === id);
+      if (!room || !acknowledged(room, kind === 'resume' ? 'resume' : 'set', kind === 'off' ? 'OFF' : 'ON', celsius ?? room.scale?.max)) continue;
+      const card = $('rooms').querySelector(`article[data-room="${id}"]`);
+      if (!card) continue;
+      showState(card, room);
+      if (card.knob && !card.classList.contains('flipped')) {
+        if (room.power === 'OFF') card.knob.value = 'OFF';
+        else if (Number.isFinite(room.target)) card.knob.value = room.target;
+      }
+    }
+    $('rooms').querySelector('.home-actions')?.replaceWith(homeBar());
+  });
 }
 const METHOD_KEY = 'tadomngr.loginMethod';
 const loginMethod = () => {
