@@ -6,13 +6,22 @@ Client Electron indépendant, reconstruit depuis le XAPK tado° **10.12.0**. La 
 
 ### Télécharger une version
 
-Chaque [release](https://github.com/hansipie/TadoMngr/releases) fournit une archive Linux x64 prête à lancer, avec sa somme SHA-256 :
+Chaque [release](https://github.com/hansipie/TadoMngr/releases) fournit des paquets installables, construits par GitHub Actions (`.github/workflows/release.yml`), et leurs sommes SHA-256 dans `SHA256SUMS.txt` :
+
+| Système | Fichiers |
+|---|---|
+| Linux x64 | `.AppImage` (portable), `.deb` (Debian/Ubuntu), `.rpm` (Fedora/openSUSE), `.tar.gz` |
+| Windows x64 | `.exe` (installateur), `.zip` (portable) |
+| macOS (Intel `x64` et Apple Silicon `arm64`) | `.dmg`, `.zip` |
 
 ```bash
-sha256sum -c Tado-Manager-1.0.0-linux-x64.tar.gz.sha256
-tar -xzf Tado-Manager-1.0.0-linux-x64.tar.gz
-./Tado-Manager-1.0.0-linux-x64/Tado-Manager
+sha256sum -c --ignore-missing SHA256SUMS.txt
+chmod +x Tado-Manager-*-linux-x86_64.AppImage && ./Tado-Manager-*-linux-x86_64.AppImage
 ```
+
+Les paquets ne sont pas signés : Windows SmartScreen demande « Informations complémentaires › Exécuter quand même », et macOS bloque la première ouverture (clic droit › Ouvrir, ou `xattr -dr com.apple.quarantine "/Applications/Tado-Manager.app"`).
+
+Publier une version : mettre à jour `version` dans `package.json`, puis pousser le tag correspondant (`git tag v1.1.0 && git push origin v1.1.0`). Le workflow peut aussi être lancé à la main (onglet Actions) : les paquets restent alors des artefacts du workflow.
 
 ### Depuis le dépôt
 
@@ -108,6 +117,7 @@ npm run check             # syntaxe JavaScript
 npm run smoke             # vrai Electron, session graphique requise
 npm audit
 npm run pack              # paquet pour la plateforme courante dans dist/
+npm run dist              # paquets installables (AppImage, deb, rpm / exe / dmg) dans dist/
 ```
 
 Les réponses des fixtures sont synthétiques. Les attentes sortantes sont transcrites depuis les extraits de l’APK, pas obtenues d’un serveur réel.
