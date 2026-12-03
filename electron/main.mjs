@@ -50,7 +50,8 @@ let tray = null, quitting = false;
 const startHidden = process.argv.includes(HIDDEN_FLAG);
 const autostart = new Autostart({
   directory: path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart'),
-  command: app.isPackaged ? [process.execPath, HIDDEN_FLAG] : [process.execPath, app.getAppPath(), HIDDEN_FLAG],
+  // An AppImage runs from a temporary mount: start the AppImage file itself, not the mounted executable.
+  command: app.isPackaged ? [process.env.APPIMAGE || process.execPath, HIDDEN_FLAG] : [process.execPath, app.getAppPath(), HIDDEN_FLAG],
 });
 const link = new HomeKitLink();
 /* The keyring, through safeStorage's asynchronous API (the synchronous one is deprecated). Whether it is usable is

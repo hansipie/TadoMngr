@@ -1,0 +1,56 @@
+# Installable packages for Linux, Windows and macOS: `npm run dist` builds those of the current system.
+# The release workflow (.github/workflows/release.yml) runs it on each of the three systems.
+appId: io.github.hansipie.tadomngr
+productName: Tado-Manager
+copyright: Copyright © hansipie
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+directories:
+  output: dist
+  buildResources: build
+files:
+  - electron/**
+  - renderer/**
+  - src/**
+  - package.json
+  - "!**/*.map"
+# The Bluetooth modules ship prebuilt N-API binaries for every system: nothing to compile.
+npmRebuild: false
+asarUnpack:
+  - "**/*.node"
+  - node_modules/@stoprocent/**/prebuilds/**
+  - node_modules/@serialport/**/prebuilds/**
+  - node_modules/usb/prebuilds/**
+publish: null
+
+linux:
+  category: Utility
+  maintainer: hansipie <hansipie@users.noreply.github.com>
+  synopsis: Client tado° classique et X
+  target:
+    - AppImage
+    - deb
+    - rpm
+    - tar.gz
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+
+mac:
+  category: public.app-category.utilities
+  # No Apple Developer certificate: ad-hoc signature, no notarization.
+  identity: "-"
+  hardenedRuntime: false
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+    - target: zip
+      arch: [x64, arm64]
