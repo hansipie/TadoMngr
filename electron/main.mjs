@@ -354,7 +354,7 @@ async function login() {
 
 /* Budget check before an operation that reaches the API. Throws when the quota cannot cover it.
    A read that would eat into the share reserved for heating commands needs an explicit yes. */
-const KIND = { homes: 'connexion', snapshot: 'pieces', history: 'historique', command: 'commandes', homeAction: 'commandes', identify: 'commandes', copy: 'autres' };
+const KIND = { homes: 'connexion', snapshot: 'pieces', history: 'historique', command: 'commandes', homeAction: 'commandes', identify: 'commandes', schedule: 'autres', copy: 'autres' };
 // The home (and room) a confirmation is about, by name: « Maison : Chez nous · pièce : Salon ».
 const where = ({ home, room }) => `Maison : ${home}` + (room ? ` · pièce : ${room}` : '');
 // What the confirmation of a home-wide action says.
@@ -550,6 +550,7 @@ async function dispatch(action, args) {
       return rooms;
     }
     if (action === 'history') return await client.history(args[0], args[1], args[2]);
+    if (action === 'schedule') return await client.roomSchedule(args[0], args[1], args[2]);
     if (action === 'command') {
       const [home, generation, room, command] = args;
       if (!Number.isSafeInteger(home) || !Number.isSafeInteger(room)
@@ -693,6 +694,11 @@ async function restoredOffline(expired) {
 async function localDispatch(action, args) {
   if (action === 'homes') return local.homes();
   if (action === 'snapshot') return local.snapshot(args[0], args[1]);
+  // The programme viewer reads the copy made for the local mode.
+  if (action === 'schedule') {
+    if (!Number.isSafeInteger(args[2])) throw new ProtocolError('INVALID_ID');
+    return local.roomSchedule(args[0], args[2]);
+  }
   if (action === 'history') {
     const [home, generation, date] = args;
     reportDate(date);
