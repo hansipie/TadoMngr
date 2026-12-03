@@ -707,9 +707,157 @@ function renderRooms() {
     $('rooms').append(card);
   }
   if (!localMode && rooms.some(r => r.controllable)) $('rooms').append(homeBar());
+  if (!$('devices').hidden) renderDevices();
   lock();
 }
 
+/* Devices tab: the devices of each room, from the last reading (no request of its own). A classic home lists them
+   with its zones: type, serial, role, connection, battery, firmware. In local mode, the room map stored with the
+   pairing gives the serials, and the bridge says which ones it exposes over HomeKit. tado° X readings give none. */
+const DEVICE_TYPES = {
+  VA01: 'Tête thermostatique', VA02: 'Tête thermostatique', VA04: 'Tête thermostatique',
+  RU01: 'Thermostat d’ambiance', RU02: 'Thermostat d’ambiance', RU04: 'Thermostat d’ambiance',
+  SU02: 'Capteur de température', BU01: 'Boîtier de commande', BR02: 'Récepteur sans fil', BP02: 'Boîtier de commande',
+  WR01: 'Contrôle de climatisation', WR02: 'Contrôle de climatisation',
+  IB01: 'Bridge internet', GW01: 'Bridge internet', GW02: 'Bridge internet', GW03: 'Bridge internet',
+};
+const deviceType = code => (code ? DEVICE_TYPES[code] ?? 'Appareil tado°' : 'Appareil tado°');
+function deviceRow(device, room) {
+  const row = node('li', undefined, 'device');
+  const head = node('div', undefined, 'device-head');
+  // First line: the device's name; second line: its reference, with the blink button.
+  head.append(node('strong', deviceType(device.type)));
+  const ref = node('div', undefined, 'device-ref');
+  ref.append(node('span', [device.type, device.serial].filter(Boolean).join(' · '), 'device-serial'));
+  const tags = node('div', undefined, 'device-tags');
+  const tag = (text, kind) => tags.append(node('span', text, 'device-tag' + (kind ? ' ' + kind : '')));
+  if (device.leader) tag('Principal', 'lead');
+  if (device.ui && !device.leader) tag('Affichage');
+  if (room.local) {
+    tag(device.homekit ? 'Joignable en HomeKit' : 'Non exposé en HomeKit', device.homekit ? 'ok' : 'muted');
+    if (device.leader && room.lowBattery) tag('Pile faible', 'warn');
+  } else {
+    if (device.connected === true) tag('En ligne', 'ok');
+    else if (device.connected === false) tag('Hors ligne' + (device.lastSeen ? ' depuis ' + new Date(device.lastSeen).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''), 'warn');
+    if (device.battery === 'LOW') tag('Pile faible', 'warn');
+    else if (device.battery === 'NORMAL') tag('Pile OK', 'ok');
+    if (device.childLock === true) tag('Verrouillage enfant');
+    if (device.mounted && device.mounted !== 'CALIBRATED') tag('Non calibré', 'warn');
+    if (device.firmware) tag('Firmware ' + device.firmware, 'muted');
+  }
+  row.append(head, ref, tags);
+  return row;
+}
+function renderDevices() {
+  const section = $('devices');
+  section.replaceChildren();
+  if (!activeHome) return;
+  const listed = rooms.filter(r => Array.isArray(r.devices));
+  if (!listed.length) {
+    section.append(node('p', rooms.length
+      ? 'tado° ne donne pas la liste des appareils de cette maison avec la lecture des pièces (tado° X).'
+      : 'Aucune pièce lue pour l’instant.', 'devices-empty'));
+    return;
+  }
+  for (const room of listed) {
+    const block = node('article', undefined, 'device-room');
+    const title = node('h2', room.name || 'Pièce ' + room.id);
+    title.append(node('span', `${room.devices.length} appareil${room.devices.length > 1 ? 's' : ''}`, 'device-count'));
+    const list = node('ul', undefined, 'device-list');
+    // The leader first, then by type and serial.
+    for (const device of [...room.devices].sort((a, b) => Number(b.leader) - Number(a.leader) || String(a.type).localeCompare(String(b.type)) || a.serial.localeCompare(b.serial))) {
+      list.append(deviceRow(device, room));
+    }
+    if (!room.devices.length) list.append(node('li', 'Aucun appareil dans cette pièce.', 'device-none'));
+    block.append(title, list);
+    section.append(block);
+  }
+  const source = localMode ? 'Carte des appareils enregistrée lors de l’appairage du bridge.' : 'Liste tirée de la dernière lecture des pièces : « Actualiser » la met à jour.';
+  section.append(node('p', source, 'devices-note'));
+}
+
+/* Home-wide actions, under the cards (cloud mode only: presence and the grouped commands are tado° services).
+   Four buttons side by side: away / back home, Programme, Boost and OFF. Each is one request, confirmed natively.
+   The presence button follows the last reading (and what an acknowledged action changed): the home is away when its
+   rooms say so (classic homes; unknown on tado° X until an action). */
+function homeIcon(paths) {
+  const svg = svgNode('svg', { viewBox: '0 0 24 24', class: 'home-icon', 'aria-hidden': 'true' });
+  for (const d of paths) svg.append(svgNode('path', { d }));
+  return svg;
+}
+function homeBar() {
+  const bar = node('div', undefined, 'home-actions');
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', 'Toute la maison');
+  const away = rooms.some(r => r.away === true);
+  const presence = node('button', undefined, 'home-presence');
+  presence.type = 'button';
+  presence.setAttribute('aria-pressed', String(away));
+  presence.append(homeIcon(away ? ['M3 11 12 4l9 7', 'M5 10v10h14V10', 'M10 20v-6h4v6']
+    : ['M3 11 12 4l9 7', 'M5 10v10h8', 'M15 16h7', 'M19 13l3 3-3 3']),
+  node('span', away ? 'Retour à la maison' : 'Passer en mode absent'));
+  presence.title = away ? 'La maison est en mode absent' : 'Toutes les pièces passent sur leur réglage « absent »';
+  presence.addEventListener('click', () => homeAction(away ? 'home' : 'away'));
+
+  // Two buttons: "OFF" switches every room off, "Programme" puts every room back on its programme.
+  const off = node('button', undefined, 'home-off');
+  off.type = 'button';
+  off.append(homeIcon(['M12 3v9', 'M6.3 7.5a8 8 0 1 0 11.4 0']), node('span', 'OFF'));
+  off.title = 'Éteindre toutes les pièces';
+  off.addEventListener('click', () => homeAction('off'));
+  const programme = node('button', undefined, 'home-programme');
+  programme.type = 'button';
+  programme.append(homeIcon(['M4 6h16v14H4z', 'M4 10h16', 'M8 3v5', 'M16 3v5']), node('span', 'Programme'));
+  programme.title = 'Remettre toutes les pièces sur leur programme';
+  programme.addEventListener('click', () => homeAction('resume'));
+
+  const boost = node('button', undefined, 'home-boost');
+  boost.type = 'button';
+  boost.append(homeIcon(['M13 2 4 14h7l-1 8 9-12h-7z']), node('span', 'Boost'), node('small', '30 min · max'));
+  boost.title = 'Toutes les pièces à leur maximum pendant 30 minutes';
+  boost.addEventListener('click', () => homeAction('boost'));
+  bar.append(presence, programme, boost, off);
+  return bar;
+}
+/* After a home action, the page shows at once what the acknowledged action changes, then reads the rooms again a few
+   seconds later: a home action changes every room in ways the page cannot know (the away setpoints, what each
+   programme applies), and only tado° can say. That reading costs what « Actualiser » costs. */
+const HOME_ACTION_SETTLE_MS = 3000;
+function homeAction(kind) {
+  return run(async () => {
+    const result = await call('homeAction', activeHome.id, activeHome.generation, kind);
+    if (result.cancelled) { say('Commande annulée.'); return; }
+    if (kind === 'away' || kind === 'home') {
+      knownAway.set(activeHome.id, kind === 'away');
+      for (const room of rooms) {
+        if (room.controllable) expectCloud(room, false, false, { power: room.power, target: room.target });
+        room.away = kind === 'away';
+      }
+    }
+    for (const { id, celsius } of result.rooms ?? []) {
+      const room = rooms.find(r => r.id === id);
+      if (!room) continue;
+      room.until = kind === 'boost' ? Date.now() + 30 * 60000 : null;
+      acknowledged(room, kind === 'resume' ? 'resume' : 'set', kind === 'off' ? 'OFF' : 'ON', celsius ?? room.scale?.max);
+    }
+    for (const room of rooms) {
+      const card = $('rooms').querySelector(`article[data-room="${room.id}"]`);
+      if (!card) continue;
+      showState(card, room);
+      if (card.knob && !card.classList.contains('flipped')) {
+        if (room.power === 'OFF') card.knob.value = 'OFF';
+        else if (Number.isFinite(room.target)) card.knob.value = room.target;
+      }
+    }
+    $('rooms').querySelector('.home-actions')?.replaceWith(homeBar());
+    say('Commande envoyée. Lecture de l’état appliqué par tado°…');
+    await new Promise(resolve => setTimeout(resolve, HOME_ACTION_SETTLE_MS));
+    // An open card keeps its form: the reading would rebuild it.
+    if (openCard()) { say('Commande envoyée. Actualisez pour voir l’état appliqué.'); return; }
+    await refresh();
+    say('Commande envoyée ; état relu chez tado° à ' + clockTime(Date.now()) + '.');
+  });
+}
 const METHOD_KEY = 'tadomngr.loginMethod';
 const loginMethod = () => {
   const value = document.querySelector('input[name="method"]:checked')?.value;
