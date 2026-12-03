@@ -316,6 +316,7 @@ function acknowledged(room, action, power, celsius) {
    Turned by dragging around it or with the wheel, in 0.5 °C notches; the arrow keys move by the room's own step, Page Up /
    Page Down by 1 °C, Home / End to the bounds, Enter validates the form. The arc takes the colour of the setpoint, as
    the cards do for the temperature. Exposed as a slider to assistive technologies. */
+// Shared with history.js (loaded after this file): declared here only.
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const KNOB_SWEEP = 270, KNOB_NOTCH = 0.5;
 function svgNode(tag, attributes) {
