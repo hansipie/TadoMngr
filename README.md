@@ -4,6 +4,18 @@ Client Electron indépendant, reconstruit avec REA depuis le XAPK tado° **10.12
 
 ## Démarrer
 
+### Télécharger une version
+
+Chaque [release](https://github.com/hansipie/TadoMngr/releases) fournit une archive Linux x64 prête à lancer, avec sa somme SHA-256 :
+
+```bash
+sha256sum -c Tado-Manager-1.0.0-linux-x64.tar.gz.sha256
+tar -xzf Tado-Manager-1.0.0-linux-x64.tar.gz
+./Tado-Manager-1.0.0-linux-x64/Tado-Manager
+```
+
+### Depuis le dépôt
+
 Le projet se trouve dans le dossier `TadoMngr` (anciennement `MyTado`). Les commandes ci-dessous se lancent depuis ce dossier.
 
 Paquet Linux x64 généré par `npm run pack` :
@@ -27,9 +39,12 @@ Une session graphique et les bibliothèques système requises par Electron sont 
 
 1. Cliquer sur **Se connecter avec tado°**, puis se connecter dans la fenêtre tado° isolée.
 2. Choisir la maison. La génération classique ou X est déterminée par les détails renvoyés par tado°.
-3. Lire les températures et l’humidité ; les consignes sont affichées et saisies en **°C**.
-4. Appliquer une consigne, éteindre une pièce ou reprendre son programme. Chaque commande nécessite une confirmation native.
-5. Cliquer sur **Actualiser** pour vérifier l’état. Aucun polling automatique de l’API tado°, afin de limiter les appels. Avec un bridge V3+ appairé, les cartes se mettent à jour en temps réel par HomeKit (voir *Temps réel* plus bas).
+3. Lire les températures et l’humidité ; les consignes sont affichées et saisies en **°C**. Le badge de chaque pièce indique son état : programme, commande manuelle (avec son heure de fin), Boost, éteinte, maison absente.
+4. Cliquer sur une pièce pour la régler. Le **potentiomètre** va de 5 °C à la consigne maximale ; son dernier cran, après un petit écart, est **OFF** (5 °C est magnétique). Le curseur **Durée** choisit jusqu’à quand la consigne tient : prochain créneau du programme, une durée, ou jusqu’à nouvel ordre. **Appliquer** envoie la consigne (ou l’arrêt), **Programme** rend la main au programme. Chaque commande nécessite une confirmation native, qui nomme la maison et la pièce.
+5. **Voir le programme** : le dernier quart du bouton *Programme* (icône calendrier) ouvre le programme de la pièce **en lecture seule** : une barre de 24 h par jour, colorée selon la température, avec la liste des créneaux, le jour et le créneau en cours. En cloud (maison classique), 2 requêtes, puis gardé 5 minutes sans requête ; en local, c’est la copie des programmes, sans requête. Le programme se modifie dans l’application tado°.
+6. **Toute la maison** : sous les pièces, quatre boutons agissent sur toutes les pièces, avec confirmation : *Passer en mode absent* (ou *présent*), *Programme* (toutes les pièces reprennent leur programme), *Boost* (toutes les pièces au maximum pendant 30 minutes) et *OFF* (tout éteindre). Après l’action, les pièces sont relues au bout de quelques secondes.
+7. **Onglet Appareils** : les appareils de chaque pièce (type, référence et numéro de série, appareil principal, en ligne ou hors ligne depuis…, pile, verrouillage enfant, firmware), sans requête supplémentaire pour une maison classique. **Faire clignoter** fait s’identifier un appareil (LED ou écran) pour le repérer, en une requête, sans confirmation. En local, l’onglet donne les numéros de série et indique s’ils sont joignables en HomeKit ; tado° X ne fournit pas cette liste.
+8. Cliquer sur **Actualiser** pour vérifier l’état. Aucun polling automatique de l’API tado°, afin de limiter les appels. Avec un bridge V3+ appairé, les cartes se mettent à jour en temps réel par HomeKit (voir *Temps réel* plus bas).
 
 ### Mode local (HomeKit), sans internet
 
@@ -67,18 +82,20 @@ En local, la durée d’une consigne suit le réglage de la pièce dans tado°. 
 
 **Réconciliation.** De retour sur le cloud, Tado° Manager liste, pièce par pièce, ce qui a été changé en local pendant la période (d’après le journal : dernière consigne, nombre de changements, échecs non confirmés). Pour chaque pièce : *Rendre la main au programme tado°* (commande cloud, confirmée) ou *Laisser tel quel*. Deux coupures non réconciliées s’additionnent en une seule période (`local-period.json`).
 
-Les endpoints de programme (`schedule/activeTimetable`, `schedule/timetables/{id}/blocks`, `defaultOverlay`) sont documentés par la communauté et utilisés par PyTado. Ils ne figurent pas dans les preuves extraites du XAPK.
+Les endpoints de programme (`schedule/activeTimetable`, `schedule/timetables/{id}/blocks`, `defaultOverlay`), d’actions sur toute la maison (`presenceLock`, `overlay` de plusieurs pièces, `quickActions` pour tado° X) et d’identification d’un appareil (`devices/{série}/identify`) sont documentés par la communauté et utilisés par PyTado. Ils ne figurent pas dans les preuves extraites du XAPK.
 
-La climatisation, l’eau chaude et les pièces hors ligne ou sans capacités reconnues sont en lecture seule. Pas de programmation horaire, d’installation d’appareils, de géolocalisation, de connexion radio locale ni de commandes groupées.
+Avec un bridge en retard sur une commande cloud, la carte garde pendant quelques minutes l’état confirmé par tado°, au lieu de revenir un moment à l’ancien état.
+
+La climatisation, l’eau chaude et les pièces hors ligne ou sans capacités reconnues sont en lecture seule. Les programmes se consultent mais ne se modifient pas. Pas d’installation d’appareils, de géolocalisation ni de connexion radio locale.
 
 Par défaut, la case *Rester connecté sur cet ordinateur* est cochée : seul le jeton de rafraîchissement tado° (jamais un mot de passe, que Tado° Manager ne voit pas ; jamais le jeton d’accès) est gardé dans `tado-session.bin`, chiffré par le trousseau du système (Electron `safeStorage`, refusé sans trousseau), en mode 0600. tado° fait tourner ce jeton à chaque usage : chaque nouveau jeton remplace le précédent dans le fichier. Au lancement, Tado° Manager l’échange contre un jeton d’accès ; s’il est refusé, le fichier est effacé et une reconnexion est demandée ; sans internet, la session est gardée en mémoire (et le relais local s’applique si activé). Case décochée : les jetons restent en mémoire du processus principal et sont oubliés à la fermeture. *Se déconnecter* efface aussi la session gardée. Le renderer ne reçoit ni jeton ni mot de passe. La déconnexion est locale et ne révoque pas la session côté serveur.
 
 ## Validation et limites
 
-- **81 tests de régression hors ligne passent**, dont des scénarios de bout en bout contre un bridge HomeKit simulé (coupure, reprise en local, application du programme, commande à la main, retour d’internet, réconciliation ; démarrage sans internet ni session ; bridge injoignable), sur les requêtes classiques/X, OAuth PKCE, refresh, erreurs et sécurité des commandes. Le mode local est couvert par un vrai appairage HomeKit contre un bridge simulé (`hap-nodejs`, sur l’interface locale) : lecture, écriture, contrôleur unique et retrait de l’appairage.
+- **93 tests de régression hors ligne passent**, dont des scénarios de bout en bout contre un bridge HomeKit simulé (coupure, reprise en local, application du programme, commande à la main, retour d’internet, réconciliation ; démarrage sans internet ni session ; bridge injoignable), sur les requêtes classiques/X, OAuth PKCE, refresh, erreurs et sécurité des commandes. Le mode local est couvert par un vrai appairage HomeKit contre un bridge simulé (`hap-nodejs`, sur l’interface locale) : lecture, écriture, contrôleur unique et retrait de l’appairage.
 - Test de fumée réussi dans une vraie fenêtre Electron avec sandbox, preload, IPC et CSP.
 - Paquet Linux x64 construit ; audit npm sans vulnérabilité connue au moment de la vérification.
-- **Connexion à un compte et pilotage de vrais appareils non testés.** Le mode local a été appairé à un vrai bridge V3+ : noms des pièces, lecture et consigne validés ; la copie des programmes ne l’est pas encore. L’accès direct à Hops et l’acceptation du flux OAuth dans Electron restent à confirmer. Ce logiciel n’est pas un client officiel garanti par tado°.
+- **Validé sur un vrai compte** : connexion et actions sur toute la maison (vérifiées dans l’application officielle). La lecture du programme et *Faire clignoter* restent à confirmer sur des appareils réels. Le mode local a été appairé à un vrai bridge V3+ : noms des pièces, lecture et consigne validés ; la copie des programmes ne l’est pas encore. L’accès direct à Hops et l’acceptation du flux OAuth dans Electron restent à confirmer. Ce logiciel n’est pas un client officiel garanti par tado°.
 
 Une erreur réseau après une commande ne prouve pas qu’elle n’a pas été appliquée. Vérifier l’état avant de réessayer ; les écritures ne sont jamais renvoyées automatiquement.
 
@@ -128,7 +145,7 @@ Le XAPK et le bundle propriétaire complet ne sont pas redistribués dans ce dé
 - `src/migration.mjs` : reprise unique des données de l’ancien nom technique `mytado` (rechiffrement de l’appairage et de la session).
 - `electron/` : fenêtres isolées et bridge IPC restreint.
 - `electron/entry.mjs` : point d’entrée ; lance `electron/legacy-decrypt.mjs` (déchiffrement sous l’ancien nom, pour la reprise) ou `electron/main.mjs`.
-- `renderer/` : interface française locale.
+- `renderer/` : interface française locale ; `renderer/app.js` porte les cartes des pièces, le potentiomètre, la durée, les actions sur toute la maison, l’onglet *Appareils* et la fenêtre de programme.
 - `renderer/history.js` : vue « Historique » (un graphique par pièce, curseur synchronisé). Elle lit `GET /api/v2/homes/{id}/zones/{zone}/dayReport?date=AAAA-MM-JJ`, endpoint public connu mais **absent des preuves extraites du XAPK** ; il est aussi utilisé pour tado° X sans validation sur un appareil réel.
 - `test/` : contrats de référence et régression hors ligne.
 - `.github/workflows/test.yml` : syntaxe, couverture et audit en CI.
