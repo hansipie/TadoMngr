@@ -175,6 +175,10 @@ export class LocalClient {
   }
 
   roomName(homeId, roomId) { return this.#rooms.get(homeId)?.find(r => r.id === roomId)?.name ?? ''; }
+  homeName(homeId) {
+    const home = this.#record?.homes.find(h => h.id === homeId);
+    return home?.name || (homeId === UNMAPPED_HOME ? this.#record?.bridge.name || 'Bridge tado°' : `Maison ${homeId}`);
+  }
 
   // The copied programme of a home (null when none), for the autopilot.
   home(homeId) { return this.#record?.homes.find(h => h.id === homeId) ?? null; }
