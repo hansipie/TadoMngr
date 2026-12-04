@@ -23,7 +23,7 @@ import { localDate, reportDate } from '../src/client.mjs';
 import { Autostart, HIDDEN_FLAG, trayBitmap } from '../src/background.mjs';
 import { LEGACY, migrateLegacy } from '../src/migration.mjs';
 import { ThemeFile, validTheme } from '../src/theme.mjs';
-import { CURVE_HOURS, DASHBOARD_FLAG, SETTLE_MS, curveSpan, curves, summary } from '../src/dashboard.mjs';
+import { CURVE_HOURS, DASHBOARD_FLAG, SETTLE_MS, curveSpan, curves, gaps, summary } from '../src/dashboard.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const ui = pathToFileURL(path.join(directory, '../renderer/index.html')).href;
@@ -175,7 +175,8 @@ function showAbout() {
   void (mainWindow && mainWindow.isVisible() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options));
 }
 /* Dashboard (issue #6): a compact, read-only window opened from the tray menu or with --dashboard. It shows the last
-   reading of the home the main window read, with the bridge's real-time values on top: no request, no quota. It has
+   reading of the home the main window read, with the bridge's real-time values on top. Only the gaps of its curves
+   are read from tado° (see fetchReports), the rest costs no quota. It has
    its own IPC channel, which only answers that window, with two actions (its summary, and opening the main window). */
 let dashboardWindow = null, reading = null;
 const settle = new Map();
@@ -185,11 +186,17 @@ function keepReading(homeId, generation, rooms) {
   reading = { homeId, generation, name, mode: failover.mode, at: Date.now(), rooms: structuredClone(rooms) };
   dashboardChanged();
 }
-function forgetReading() { reading = null; todayReport = null; settle.clear(); dashboardChanged(); }
-/* Curves for the dashboard, without any request. The bridge's values are recorded in the local history in cloud mode
-   too (in local mode the autopilot records them, with its flags): the same file the local "Historique" reads. Today's
-   tado° report is kept when the main window loads it, for a home without a bridge. */
-let todayReport = null, prunedOn = null, drawnCache = null;
+function forgetReading() { reading = null; reports.clear(); reportTried.clear(); drawnCache = null; settle.clear(); dashboardChanged(); }
+/* Curves for the dashboard. The bridge's values are recorded in the local history in cloud mode too (in local mode the
+   autopilot records them, with its flags): the same file the local "Historique" reads. Where nothing was recorded
+   (Tado° Manager closed, no bridge, bridge unreachable), tado°'s day reports fill the curves: those the main window
+   loads are kept, and the dashboard reads the missing ones itself, sparingly. A past day is read once; today again only
+   for a gap after the last report, at most once an hour; never into the quota's reserve, nor while another operation
+   runs (it waits for the next round then). */
+const REPORT_EVERY_MS = 3600000;
+let prunedOn = null, drawnCache = null, reportsFetch = null;
+const reports = new Map(); // date → { homeId, generation, rooms, at, complete }
+const reportTried = new Map(); // `homeId:generation:date` → time of the last attempt
 function recordLive() {
   if (failover.mode !== 'cloud' || reading?.generation !== 'CLASSIC' || !localHistory) return;
   const { source, rooms } = liveRooms(reading.homeId);
@@ -199,25 +206,69 @@ function recordLive() {
   const today = localDate(new Date());
   if (prunedOn !== today) { prunedOn = today; void localHistory.prune().catch(() => {}); }
 }
-function keepReport(homeId, generation, date, rooms) {
-  if (failover.mode !== 'cloud' || !Array.isArray(rooms) || date !== localDate(new Date())) return;
-  todayReport = { homeId, generation, date, rooms, at: Date.now() };
+// Only the days the dashboard's window can show are kept.
+const shownDays = (now = Date.now()) => [...new Set([localDate(new Date(now - CURVE_HOURS * 3600000)), localDate(new Date(now))])];
+function keepReport(homeId, generation, date, rooms, at = Date.now()) {
+  if (failover.mode !== 'cloud' || !Array.isArray(rooms) || !shownDays(at).includes(date)) return;
+  reports.set(date, { homeId, generation, rooms, at, complete: date < localDate(new Date(at)) });
   drawnCache = null;
 }
-// The files are read again at most once a minute, or when the reading or today's report changes.
+function reportOf(date) {
+  const kept = reports.get(date);
+  return kept?.homeId === reading.homeId && kept.generation === reading.generation ? kept : null;
+}
+// The days whose report would fill a gap, and is due.
+function reportsDue(holes, now = Date.now()) {
+  return shownDays(now).filter(date => {
+    const [y, m, d] = date.split('-').map(Number);
+    const start = new Date(y, m - 1, d).getTime(), end = new Date(y, m - 1, d + 1).getTime();
+    const kept = reportOf(date);
+    // A report covers its day up to when it was read (a past day's, the whole day).
+    const after = kept ? (kept.complete ? end : kept.at) : start;
+    if (!holes.some(h => h.from < end && h.to > start && h.to > after + 5 * 60000)) return false;
+    return now - (reportTried.get(`${reading.homeId}:${reading.generation}:${date}`) ?? 0) >= REPORT_EVERY_MS;
+  });
+}
+async function fetchReports(homeId, generation, dates) {
+  if (failover.mode !== 'cloud' || !auth.connected || busy || loginActive) return;
+  busy = true;
+  quota.begin(KIND.history);
+  let read = false;
+  try {
+    for (const date of dates) {
+      reportTried.set(`${homeId}:${generation}:${date}`, Date.now());
+      // A read that would eat into the reserve kept for commands is left for later (no dialog from the dashboard).
+      if (quota.check(client.cost('history', [homeId, generation, date])).reserve) break;
+      keepReport(homeId, generation, date, await client.history(homeId, generation, date));
+      read = true;
+    }
+  } catch (error) {
+    if (error instanceof ProtocolError) monitor?.report(error.code);
+  } finally { busy = false; quota.end(); }
+  if (read) dashboardChanged();
+}
+// The files are read again at most once a minute, or when the reading or a report changes.
 async function dashboardCurves() {
-  const key = `${reading.homeId}:${reading.at}:${todayReport?.date ?? ''}:${todayReport?.rooms.length ?? 0}`;
+  const kept = shownDays().map(date => `${date}@${reportOf(date)?.at ?? ''}`).join(',');
+  const key = `${reading.homeId}:${reading.at}:${kept}`;
   if (drawnCache?.key === key && Date.now() - drawnCache.at < 60000) return drawnCache.value;
   const to = Date.now(), from = to - CURVE_HOURS * 3600000;
-  const days = [...new Set([localDate(new Date(from)), localDate(new Date(to))])];
+  const days = shownDays(to);
+  for (const date of reports.keys()) if (!days.includes(date)) reports.delete(date);
   let local = [];
   try { pairing(); local = await Promise.all(days.map(day => localHistory.day(reading.homeId, day, reading.rooms))); }
   catch { /* no recorded history */ }
-  const cloud = todayReport?.homeId === reading.homeId && todayReport.generation === reading.generation
-    && todayReport.date === localDate(new Date(to)) ? todayReport.rooms : [];
+  const cloud = days.map(date => reportOf(date)?.rooms ?? []);
   const curveMap = curves({ rooms: reading.rooms, local, cloud, from, to });
   const value = { curveMap, span: curveSpan(curveMap, { from, to }) };
   drawnCache = { key, at: to, value };
+  // tado° has a report for the heating rooms only.
+  if (failover.mode === 'cloud' && !reportsFetch) {
+    const due = reportsDue(gaps({ rooms: reading.rooms.filter(r => r.type === 'HEATING'), local, from, to }), to);
+    if (due.length) {
+      reportsFetch = fetchReports(reading.homeId, reading.generation, due).finally(() => { reportsFetch = null; });
+    }
+  }
   return value;
 }
 // After a command, the bridge's power and setpoint are held back for a while, as in the main window.

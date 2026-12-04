@@ -30,6 +30,7 @@ function svg(tag, attrs, parent) {
   return el;
 }
 const hour = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+const SOURCE = { bridge: 'valeurs du bridge', cloud: 'rapports tado°', mixed: 'valeurs du bridge, trous comblés par les rapports tado°' };
 function chart(curve, span, name) {
   const values = [...curve.temperature.map(p => p[1]), ...curve.target.map(i => i.value).filter(Number.isFinite)];
   let lo = values.length ? Math.min(...values) : 18, hi = values.length ? Math.max(...values) : 22;
@@ -39,7 +40,7 @@ function chart(curve, span, name) {
   const x = t => LEFT + ((t - span.from) / (span.to - span.from)) * pw;
   const y = v => TOP + (1 - (v - lo) / (hi - lo)) * ph;
   const temps = curve.temperature.map(p => p[1]);
-  const label = `${name}, ${curve.source === 'cloud' ? 'rapport tado° du jour' : 'valeurs du bridge'} : `
+  const label = `${name}, ${SOURCE[curve.source]} : `
     + (temps.length ? `de ${celsius(Math.min(...temps))} à ${celsius(Math.max(...temps))}` : 'pas de température')
     + `, chauffe pendant ${Math.round(curve.heat.reduce((s, i) => s + i.to - i.from, 0) / 60000)} min`;
   const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'dash-chart', role: 'img', 'aria-label': label });
@@ -113,29 +114,30 @@ function render(s = current) {
   $('dash-presence').dataset.tone = s.presence ?? '';
   $('dash-empty').hidden = s.ready;
   $('dash-rooms').replaceChildren(...s.rooms.map(r => room(r, s.span)));
-  // The legend says where the curves come from; without any, how to get them (no request is made for them).
+  // The legend says where the curves come from; without any, how they come.
   const drawn = s.rooms.filter(r => r.curve);
   $('dash-legend').hidden = !drawn.length;
   const notes = [];
   if (!drawn.length) notes.push('Pas de courbe pour l’instant : elles viennent des valeurs du bridge, que Tado° Manager '
-    + 'enregistre au fil de l’eau, ou de l’Historique du jour, une fois chargé dans la fenêtre principale.');
+    + 'enregistre au fil de l’eau, et des rapports tado°, lus pour combler les trous (au plus une fois par heure).');
   else {
-    if (drawn.length < s.rooms.length) notes.push('Pas de courbe pour les autres pièces : aucune valeur enregistrée sur cette période.');
-    if (s.span?.partial) notes.push(`Rien n’a été enregistré avant ${hour(s.span.since)} sur les 12 dernières heures `
-      + '(Tado° Manager fermé, ou enregistrement tout juste commencé) : les courbes s’allongent au fil du temps.');
+    if (drawn.length < s.rooms.length) notes.push('Pas de courbe pour les autres pièces : aucune valeur sur cette période.');
+    if (s.span?.partial) notes.push(`Aucune valeur avant ${hour(s.span.since)} sur les 12 dernières heures, ni du bridge `
+      + 'ni des rapports tado° (pas encore lus, ou quota réservé aux commandes) : les courbes s’allongent au fil du temps.');
   }
   $('dash-curves-note').hidden = !s.ready || !notes.length;
   $('dash-curves-note').textContent = notes.join(' ');
   const sources = new Set(drawn.map(r => r.curve.source));
   $('dash-legend-source').textContent = (s.span ? (s.span.partial ? `depuis ${hour(s.span.since)} · `
     : `${Math.round((s.span.to - s.span.from) / 3600000)} dernières heures · `) : '')
-    + [sources.has('bridge') ? 'valeurs du bridge' : null, sources.has('cloud') ? 'rapport tado° du jour' : null].filter(Boolean).join(' et ');
+    + [sources.has('bridge') || sources.has('mixed') ? 'valeurs du bridge' : null,
+      sources.has('cloud') || sources.has('mixed') ? 'rapports tado°' : null].filter(Boolean).join(' et ');
   $('dash-alerts').replaceChildren(...s.alerts.map(text => node('li', text)));
   $('dash-quota').hidden = !s.quota || s.quota.alert;
   if (s.quota) $('dash-quota').textContent = s.quota.text;
   $('dash-age').textContent = s.readAt
     ? `Dernière lecture des pièces ${age(s.readAt)}` + (s.live?.updatedAt ? ` · bridge ${age(s.live.updatedAt)}` : '')
-      + '. Le dashboard ne fait aucune requête à tado°.'
+      + '. Le dashboard ne lit tado° que pour combler les trous des courbes, au plus une fois par heure.'
     : '';
 }
 
