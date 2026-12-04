@@ -20,6 +20,7 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: #
 .badge { background: #e2efee; color: #247268; font-size: 12px; padding: 5px 9px; border-radius: 30px; }
 #message { min-height: 24px; padding: 8px 0; }
 #message.error { color: #a02b26; }
+#retry-homes { margin-bottom: 20px; }
 #welcome { padding: 36px; border-radius: 18px; background: #e4efec; max-width: 720px; }
 #rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
 /* Room card: the front shows the state; a controllable card flips over to its back, which holds the controls.
