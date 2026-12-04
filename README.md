@@ -1,6 +1,57 @@
-# Tado° Manager
+<p align="center">
+  <img src="build/icon.svg" width="128" height="128" alt="">
+</p>
 
-Client Electron indépendant, reconstruit depuis le XAPK tado° **10.12.0**. La priorité est le protocole de communication, pas une copie de l’interface officielle.
+<h1 align="center">Tado° Manager</h1>
+
+<p align="center">
+  <strong>Votre chauffage tado°, sur votre bureau.</strong><br>
+  Un client indépendant pour les maisons tado° classiques et tado° X : en cloud, ou en local par HomeKit quand internet tombe.
+</p>
+
+<p align="center">
+  <a href="https://github.com/hansipie/TadoMngr/actions/workflows/test.yml"><img src="https://github.com/hansipie/TadoMngr/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
+  <a href="https://github.com/hansipie/TadoMngr/actions/workflows/release.yml"><img src="https://github.com/hansipie/TadoMngr/actions/workflows/release.yml/badge.svg" alt="Paquets"></a>
+  <a href="https://github.com/hansipie/TadoMngr/releases"><img src="https://img.shields.io/badge/version-1.1.0-019f8c" alt="Version 1.1.0"></a>
+  <img src="https://img.shields.io/badge/Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-007d70" alt="Linux, Windows, macOS">
+  <img src="https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white" alt="Electron 45">
+  <img src="https://img.shields.io/badge/interface-fran%C3%A7aise-2cc4ad" alt="Interface en français">
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-rooms-dark.png">
+    <img src="docs/screenshots/app-rooms-light.png" width="820" alt="La fenêtre principale : une carte par pièce, avec sa température, son humidité, sa consigne et la chauffe en cours">
+  </picture>
+</p>
+
+## Points forts
+
+- 🌡️ **Toutes les pièces d’un coup d’œil** : température, humidité, consigne, chauffe en cours, mode (programme, manuel, Boost, absent, éteint).
+- 🎛️ **Un potentiomètre pour la consigne**, de 5 °C à OFF, et un curseur pour sa durée (prochain créneau, durée, jusqu’à nouvel ordre). Chaque commande est confirmée.
+- 🏠 **Toute la maison en un clic** : absent / présent, programme, Boost de 30 minutes, tout éteindre.
+- 📈 **Historique** du jour choisi : température, consigne, demande de chauffe, humidité et météo, pièce par pièce.
+- 📡 **Mode local HomeKit** (bridge V3+) : temps réel sans quota, pilotage automatique, et relais du chauffage quand internet est coupé, avec réconciliation au retour.
+- 📊 **Dashboard** : une fenêtre compacte de synthèse, avec la courbe des 12 dernières heures de chaque pièce.
+- 🧮 **Le quota tado° sous contrôle** : requêtes restantes, coût estimé avant chaque lecture, réserve gardée pour les commandes.
+- 🌙 **Mode sombre**, qui suit le système ou un choix gardé.
+- 🔒 **Sécurité d’abord** : fenêtres isolées, IPC restreint, session et appairage chiffrés par le trousseau du système.
+
+## Captures d’écran
+
+| Régler une pièce | Historique d’une journée |
+|---|---|
+| <img src="docs/screenshots/app-setpoint.png" alt="Le potentiomètre de consigne et le curseur de durée sur la carte du salon"> | <img src="docs/screenshots/app-history-light.png" alt="L’historique : météo extérieure, puis température, consigne et chauffe du salon sur 24 heures"> |
+
+| Dashboard (clair) | Dashboard (sombre) | Historique (sombre) |
+|---|---|---|
+| <img src="docs/screenshots/dashboard-light.png" alt="Le dashboard en thème clair, avec la courbe des 12 dernières heures de chaque pièce"> | <img src="docs/screenshots/dashboard-dark.png" alt="Le dashboard en thème sombre"> | <img src="docs/screenshots/app-history-dark.png" alt="L’historique en thème sombre"> |
+
+<sub>Captures faites sur une maison de démonstration (`npm run screenshots`) : aucune donnée réelle.</sub>
+
+## À propos
+
+Client Electron indépendant pour le chauffage tado°. Tado° Manager n’est ni édité ni soutenu par tado° GmbH ; « tado° » est une marque de son propriétaire.
 
 ## Démarrer
 
@@ -55,7 +106,7 @@ Une session graphique et les bibliothèques système requises par Electron sont 
 7. **Onglet Appareils** : les appareils de chaque pièce (type, référence et numéro de série, appareil principal, en ligne ou hors ligne depuis…, pile, verrouillage enfant, firmware), sans requête supplémentaire pour une maison classique. **Faire clignoter** fait s’identifier un appareil (LED ou écran) pour le repérer, en une requête, sans confirmation. En local, l’onglet donne les numéros de série et indique s’ils sont joignables en HomeKit ; tado° X ne fournit pas cette liste.
 8. Cliquer sur **Actualiser** pour vérifier l’état. Aucun polling automatique de l’API tado°, afin de limiter les appels. Avec un bridge V3+ appairé, les cartes se mettent à jour en temps réel par HomeKit (voir *Temps réel* plus bas).
 9. **Thème** : le menu *Thème*, en haut à droite, choisit l’apparence : *Système* (par défaut, suit le mode clair ou sombre du système, y compris quand il change), *Clair* ou *Sombre*. Le choix est gardé d’une session à l’autre (`ui-settings.json` dans le dossier de données) et s’applique aussi aux boîtes de dialogue natives.
-10. **Dashboard** : une petite fenêtre de synthèse, en lecture seule, ouverte par l’entrée *Dashboard* du menu de l’icône de notification, ou en lançant Tado° Manager avec l’option `--dashboard` (pratique pour un raccourci clavier, ou sous GNOME sans l’extension AppIndicator). Elle affiche, pour la maison lue en dernier : le mode (cloud, local, coupure d’internet), la présence, chaque pièce (température, consigne ou arrêt, humidité, chauffe en cours), les alertes (pièce hors ligne, pile faible, quota bas) et le quota restant. Sous chaque pièce, une **courbe des 12 dernières heures** : température mesurée, consigne et périodes de chauffe (bandes orangées, plus foncées quand la demande est forte). Ces courbes viennent des valeurs du bridge, que Tado° Manager enregistre au fil de l’eau, en mode local comme en mode cloud (fichiers de l’historique local, gardés 400 jours) ; sans bridge, de l’*Historique* du jour s’il a été chargé dans la fenêtre principale. Elle reprend la dernière lecture des pièces et, avec un bridge appairé, les valeurs du bridge en temps réel : elle ne fait **aucune requête** à tado°. *Ouvrir Tado° Manager* affiche la fenêtre principale.
+10. **Dashboard** : une petite fenêtre de synthèse, en lecture seule, ouverte par l’entrée *Dashboard* du menu de l’icône de notification, ou en lançant Tado° Manager avec l’option `--dashboard` (pratique pour un raccourci clavier, ou sous GNOME sans l’extension AppIndicator). Elle affiche, pour la maison lue en dernier : le mode (cloud, local, coupure d’internet), la présence, chaque pièce (température, consigne ou arrêt, humidité, chauffe en cours), les alertes (pièce hors ligne, pile faible, quota bas) et le quota restant. Sous chaque pièce, une **courbe des 12 dernières heures** : température mesurée, consigne et périodes de chauffe (bandes orangées, plus foncées quand la demande est forte). Ces courbes viennent des valeurs du bridge, que Tado° Manager enregistre au fil de l’eau, en mode local comme en mode cloud (fichiers de l’historique local, gardés 400 jours). Là où elles manquent (Tado° Manager fermé, pas de bridge, bridge injoignable), les rapports journaliers tado° comblent les trous : celui de la veille est lu une fois, celui du jour au plus une fois par heure et seulement s’il reste un trou après la dernière lecture (une requête par pièce), jamais dans la réserve du quota gardée pour les commandes. Pour le reste, elle reprend la dernière lecture des pièces et, avec un bridge appairé, les valeurs du bridge en temps réel, sans requête. *Ouvrir Tado° Manager* affiche la fenêtre principale.
 
 ### Mode local (HomeKit), sans internet
 
@@ -120,6 +171,7 @@ npm run smoke             # vrai Electron, session graphique requise
 npm audit
 npm run pack              # paquet pour la plateforme courante dans dist/
 npm run dist              # paquets installables (AppImage, deb, rpm / exe / dmg) dans dist/
+npm run screenshots       # captures du README (docs/screenshots/), sur une maison de démonstration
 ```
 
 Les réponses des fixtures sont synthétiques. Les attentes sortantes sont transcrites depuis les extraits de l’APK, pas obtenues d’un serveur réel.
@@ -155,7 +207,7 @@ Le XAPK et le bundle propriétaire complet ne sont pas redistribués dans ce dé
 - `src/local-history.mjs` : historique local, relu au format d’un rapport journalier tado°.
 - `src/live.mjs` : temps réel par HomeKit (événements du bridge, lecture périodique en repli), dans les deux modes.
 - `src/theme.mjs` : thème de l’interface (système, clair, sombre), gardé dans `ui-settings.json`.
-- `src/dashboard.mjs` : synthèse du Dashboard, construite sans requête à partir de la dernière lecture et des valeurs du bridge.
+- `src/dashboard.mjs` : synthèse du Dashboard, construite sans requête à partir de la dernière lecture et des valeurs du bridge ; courbes de l’historique local, dont les trous sont comblés par les rapports tado°.
 - `src/migration.mjs` : reprise unique des données de l’ancien nom technique `mytado` (rechiffrement de l’appairage et de la session).
 - `electron/` : fenêtres isolées et bridge IPC restreint.
 - `electron/entry.mjs` : point d’entrée ; lance `electron/legacy-decrypt.mjs` (déchiffrement sous l’ancien nom, pour la reprise) ou `electron/main.mjs`.
@@ -163,4 +215,6 @@ Le XAPK et le bundle propriétaire complet ne sont pas redistribués dans ce dé
 - `renderer/dashboard.html`, `renderer/dashboard.js` et `electron/dashboard-preload.cjs` : fenêtre du Dashboard, avec son propre canal IPC réduit à deux actions en lecture (sa synthèse, l’ouverture de la fenêtre principale).
 - `renderer/history.js` : vue « Historique » (un graphique par pièce, curseur synchronisé). Elle lit `GET /api/v2/homes/{id}/zones/{zone}/dayReport?date=AAAA-MM-JJ`, endpoint public connu mais **absent des preuves extraites du XAPK** ; il est aussi utilisé pour tado° X sans validation sur un appareil réel.
 - `test/` : contrats de référence et régression hors ligne.
+- `scripts/screenshots/` : captures du README, prises dans un vrai Electron sur des données inventées (aucun compte, aucun réseau).
+- `build/icon.svg` : icône de l’application ; `build/icon.png` (paquets) et `electron/icon.png` (fenêtres) en sont tirés.
 - `.github/workflows/test.yml` : syntaxe, couverture et audit en CI.

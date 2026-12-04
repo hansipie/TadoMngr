@@ -19,7 +19,8 @@
     "check": "node scripts/check.mjs",
     "smoke": "electron scripts/smoke.mjs",
     "pack": "electron-packager . Tado-Manager --out=dist --overwrite --ignore=\"^/(test|docs|scripts|dist)(/|$)\"",
-    "dist": "electron-builder --publish never"
+    "dist": "electron-builder --publish never",
+    "screenshots": "electron scripts/screenshots/main.mjs"
   },
   "engines": {
     "node": ">=22"
