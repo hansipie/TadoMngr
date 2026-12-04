@@ -8,8 +8,8 @@ const messages = {
   LOGIN_LOAD_FAILED: 'Impossible de charger la page de connexion.',
   INVALID_DEVICE_RESPONSE: 'Réponse inattendue de tado° pour le code d’appareil. Réessayez plus tard.',
   BUSY: 'Une opération est déjà en cours.',
-  NETWORK_ERROR: 'Connexion réseau impossible. Une commande déjà envoyée peut avoir été appliquée.',
-  TIMEOUT: 'Délai dépassé. Vérifiez l’état avant de renvoyer une commande.',
+  NETWORK_ERROR: 'Connexion réseau impossible.',
+  TIMEOUT: 'Délai dépassé : tado° n’a pas répondu.',
   RATE_LIMITED: 'Quota API atteint. Attendez avant de réessayer.',
   HTTP_ERROR: 'La requête a été refusée par tado°.',
   INVALID_TEMPERATURE: 'Consigne hors limites ou pas de température incorrect.',
@@ -49,6 +49,10 @@ const messages = {
   LOCAL_EVENTS_FAILED: 'Le bridge refuse les mises à jour en temps réel : ses valeurs sont relues périodiquement.',
   INTERNAL_ERROR: 'Erreur interne de Tado° Manager. Le détail est écrit dans le terminal qui l’a lancé.',
 };
+/* The calls that send a command to tado° (the same list as the main process's quota). When one fails on the way,
+   tado° may still have applied it: only then does the message say so. */
+const SENDS_COMMAND = new Set(['command', 'homeAction', 'identify']);
+const MAYBE_APPLIED = ' La commande a peut-être été appliquée : actualisez avant de la renvoyer.';
 /* What the page says for an error. A code without its own text shows the code, so it can be reported; an INVALID_…
    one is a request Tado° Manager refused itself before sending (a bug, not a tado° answer). An exception of the page
    itself (no code) shows its type and message: they hold no account data. */
@@ -58,7 +62,7 @@ function errorText(error) {
     console.error(error);
     return 'Erreur dans l’interface de Tado° Manager : ' + `${error?.name ?? 'Error'}: ${code}`.slice(0, 200) + '.';
   }
-  if (messages[code]) return messages[code];
+  if (messages[code]) return messages[code] + (error.command && ['NETWORK_ERROR', 'TIMEOUT'].includes(code) ? MAYBE_APPLIED : '');
   if (code.startsWith('INVALID_')) return `Demande refusée par Tado° Manager avant tout envoi à tado° (code ${code}).`;
   return `Réponse inattendue (code ${code}). Réessayez après avoir vérifié votre connexion.`;
 }
@@ -74,6 +78,7 @@ async function call(method, ...args) {
   if (!result.ok) {
     const error = new Error(result.error.code);
     error.detail = result.error;
+    error.command = SENDS_COMMAND.has(method);
     throw error;
   }
   return result.value;
@@ -263,7 +268,13 @@ $('copy-schedules').addEventListener('click', () => run(async () => {
   await updateCopy();
 }));
 async function loadHomes() {
-  homes = await call('homes');
+  $('retry-homes').hidden = true;
+  try { homes = await call('homes'); }
+  catch (error) {
+    // Without the homes there is no toolbar: keep a way to try again (not after a sign-out, see epoch).
+    if (error.message !== 'STALE') $('retry-homes').hidden = false;
+    throw error;
+  }
   $('homes').replaceChildren(...homes.map(home => {
     const option = node('option', home.name);
     option.value = String(home.id);
@@ -1097,7 +1108,7 @@ function signedOut() {
   localMode = false; $('refresh-cost').hidden = false; $('autopilot').hidden = true;
   $('reconcile').hidden = true; void updateBanner();
   $('login').hidden = false; $('logout').hidden = true; $('welcome').hidden = false;
-  $('toolbar').hidden = true; $('statusbar').hidden = true; $('quota').hidden = true; $('rooms').replaceChildren();
+  $('toolbar').hidden = true; $('statusbar').hidden = true; $('quota').hidden = true; $('retry-homes').hidden = true; $('rooms').replaceChildren();
 }
 // Always usable (data-free): it is the way out of an operation that does not end.
 $('logout').addEventListener('click', async () => {
@@ -1343,8 +1354,19 @@ run(async () => {
   if (!session.connected) return;
   connected(session);
   $('welcome').hidden = true;
-  if (session.offline) { say('Session tado° restaurée, mais tado° est injoignable pour l’instant.', true); return; }
+  if (session.offline) {
+    say('Session tado° restaurée, mais tado° est injoignable pour l’instant.', true);
+    $('retry-homes').hidden = false;
+    return;
+  }
   await loadHomes();
   if (session.outage) say('Internet injoignable au démarrage : Tado° Manager pilote en local.', true);
 });
 setInterval(() => { void updateBanner(); }, 60000);
+/* Homes not read (no network at start-up, or the machine went to sleep meanwhile): the button tries again, and so do
+   the return of the network and the window being shown. No timer: each try costs a request on the tado° quota. */
+const retryHomes = () => { if (!$('retry-homes').hidden && !busy) run(loadHomes); };
+$('retry-homes').addEventListener('click', () => run(loadHomes));
+// Right after the network comes back, the name resolution may not be ready yet.
+window.addEventListener('online', () => setTimeout(retryHomes, 3000));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') retryHomes(); });
