@@ -2,16 +2,19 @@
 
 All notable changes to Tado° Manager are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-04
 
 ### Added
 
-- English interface. By default the language follows the system (French for a French system, English otherwise). A button at the top right, between *Theme* and *About*, switches between English and French; a choice made with it is kept from one session to the next.
-- A button at the top right to use the full width of the window.
+- English interface. By default the language follows the system (French for a French system, English otherwise). The *Language* button, at the top right between *Theme* and *About*, switches between English and French; a choice made with it is kept from one session to the next. The tray menu, the notifications, the native dialogs and the Dashboard follow the choice, and dates and numbers are written the way the chosen language writes them.
+- Wide view: a button at the top right makes the page fill the whole window. Rooms and devices are then laid out as tiles of equal size, and the *History* tab shows two charts per row.
 
 ### Changed
 
-- The *Theme* and *About* buttons are grouped in a toolbar at the top right, and the app icon is shown in the header.
+- The theme menu and the *About* link leave the header for a row of round buttons at the top right (width, theme, language, About). The *Theme* button cycles through *System*, *Light* and *Dark*.
+- The app icon is shown next to the title in the header.
+- The local mode panel is renamed *Settings*. The *Start Tado° Manager in the background when the session opens* box moves to its own *Session start* frame, as it is not about the internet takeover.
+- The README, the changelog and the protocol notes are now in English.
 
 ### Fixed
 
@@ -60,7 +63,7 @@ First published release.
 - Takeover of the data from the former MyTado app.
 - Installable packages for Linux, Windows and macOS, with their SHA-256 checksums.
 
-[Unreleased]: https://github.com/hansipie/TadoMngr/compare/v1.1.1...HEAD
+[1.2.0]: https://github.com/hansipie/TadoMngr/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/hansipie/TadoMngr/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/hansipie/TadoMngr/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/hansipie/TadoMngr/releases/tag/v1.0.0

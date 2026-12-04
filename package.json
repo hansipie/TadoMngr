@@ -1,8 +1,8 @@
 {
   "name": "tadomngr",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
-  "description": "Client Electron indépendant du protocole tado° classique et X",
+  "description": "Independent Electron client for the classic tado° and tado° X protocol",
   "license": "GPL-3.0-or-later",
   "author": "hansipie",
   "homepage": "https://github.com/hansipie/TadoMngr",
