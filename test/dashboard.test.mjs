@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { curveSpan, curves, quotaLine, summary } from '../src/dashboard.mjs';
+import { curveSpan, curves, gaps, quotaLine, summary } from '../src/dashboard.mjs';
 
 const NOW = 1_800_000_000_000;
 const cloudRoom = (over = {}) => ({ id: 1, name: 'Salon', type: 'HEATING', online: true, current: 20.5, humidity: 48,
@@ -77,7 +77,7 @@ test('the quota is shown in cloud mode only, with an alert when exhausted or dow
   assert.equal(summary({ reading: reading([cloudRoom()]), mode: 'local', quota: { remaining: 5, reserve: 10 }, now: NOW }).quota, null);
 });
 
-test('curves: the recorded history across midnight, cut to the window, the cloud report only as a fallback', () => {
+test('curves: the recorded history across midnight, cut to the window, the cloud report for a room without any', () => {
   const H = 3600000, from = NOW - 12 * H, to = NOW;
   const yesterday = [{ id: 1, temperature: [[from - H, 18], [from + H, 19]], target: [{ from: from - 2 * H, to: from + 2 * H, value: 20 }],
     heat: [{ from: from - H, to: from + H, value: 2 }, { from: from + H, to: from + 2 * H, value: 0 }] }];
@@ -85,7 +85,7 @@ test('curves: the recorded history across midnight, cut to the window, the cloud
     { id: 2, temperature: [], target: [], heat: [] }];
   const cloud = [{ id: 2, temperature: [[NOW - 3 * H, 17]], target: [], heat: [{ from: NOW - 4 * H, to: NOW - 3 * H, value: 3 }] },
     { id: 3, error: 'HTTP_ERROR' }];
-  const map = curves({ rooms: [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }], local: [yesterday, today], cloud, from, to });
+  const map = curves({ rooms: [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }], local: [yesterday, today], cloud: [[], cloud], from, to });
   assert.deepEqual(map.get(1), { source: 'bridge', temperature: [[from + H, 19], [NOW - H, 20.5]],
     target: [{ from, to: from + 2 * H, value: 20 }, { from: NOW - 2 * H, to: NOW, value: null }],
     heat: [{ from, to: from + H, value: 2 }] });
@@ -116,4 +116,34 @@ test('a recording that has just started is not squeezed into the edge of a 12-ho
     local: [[{ id: 2, temperature: [[span.from - H, 18], [span.from + M, 18.5], [NOW - M, 19]], target: [], heat: [] }]] });
   assert.deepEqual(curveSpan(full, span), { ...span, partial: false });
   assert.deepEqual(curveSpan(new Map(), span), { ...span, partial: false });
+});
+
+test('the cloud reports fill only the times the bridge did not record', () => {
+  const H = 3600000, M = 60000, from = NOW - 12 * H, to = NOW;
+  // Recorded every 5 minutes for the last 2 hours only; the bridge had no temperature for room 2 at all.
+  const samples = Array.from({ length: 25 }, (_, n) => NOW - 2 * H + n * 5 * M);
+  const local = [[{ id: 1, temperature: samples.map(t => [t, 19]), target: samples.map(t => ({ from: t, to: t + 5 * M, value: 19 })),
+    heat: samples.map(t => ({ from: t, to: t + 5 * M, value: 0 })) }]];
+  const cloud = [[{ id: 1, temperature: [[NOW - 6 * H, 17], [NOW - 3 * H, 18], [NOW - H, 25]],
+    target: [{ from: NOW - 8 * H, to: NOW, value: 18 }], heat: [{ from: NOW - 4 * H, to: NOW - H, value: 2 }] },
+  { id: 2, temperature: [[NOW - 5 * H, 16]], target: [], heat: [] }]];
+  const map = curves({ rooms: [{ id: 1 }, { id: 2 }], local, cloud, from, to });
+  const one = map.get(1);
+  assert.equal(one.source, 'mixed');
+  // The bridge's own value at NOW - H wins over the cloud's.
+  assert.deepEqual(one.temperature.slice(0, 3), [[NOW - 6 * H, 17], [NOW - 3 * H, 18], [NOW - 2 * H, 19]]);
+  assert.equal(one.temperature.some(([, v]) => v === 25), false);
+  assert.deepEqual(one.heat, [{ from: NOW - 4 * H, to: NOW - 2 * H, value: 2 }]);
+  assert.deepEqual(one.target[0], { from: NOW - 8 * H, to: NOW - 2 * H, value: 18 });
+  assert.equal(one.target.filter(i => i.value === 18).length, 1);
+  assert.equal(map.get(2).source, 'cloud');
+  assert.deepEqual(curveSpan(map, { from, to }), { from: NOW - 6 * H, to, partial: true, since: NOW - 6 * H });
+  // The gaps a report could fill: before the recording for room 1, the whole window for room 2.
+  assert.deepEqual(gaps({ rooms: [{ id: 1 }], local, from, to }), [{ from, to: NOW - 2 * H }]);
+  assert.deepEqual(gaps({ rooms: [{ id: 1 }, { id: 2 }], local, from, to }), [{ from, to }]);
+  // A recording that stopped 20 minutes ago leaves a gap after its last value stands (15 minutes); a short one does not.
+  const stopped = [[{ id: 1, temperature: [[NOW - 3 * H, 19], [NOW - 20 * M, 19]], target: [], heat: [] }]];
+  assert.deepEqual(gaps({ rooms: [{ id: 1 }], local: stopped, from: NOW - 3 * H, to }),
+    [{ from: NOW - 3 * H + 15 * M, to: NOW - 20 * M }]);
+  assert.deepEqual(gaps({ rooms: [{ id: 1 }], local: stopped, from: NOW - 3 * H, to, min: 0 }).at(-1), { from: NOW - 5 * M, to });
 });

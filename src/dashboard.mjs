@@ -1,6 +1,6 @@
-/* Dashboard: a summary of the home, built only from what Tado° Manager already holds. That is the last reading of the
+/* Dashboard: a summary of the home, built from what Tado° Manager already holds. That is the last reading of the
    rooms (cloud or local), with the bridge's real-time values on top when a bridge is paired. Building it never sends a
-   request, so it never uses tado° quota. */
+   request; only the gaps of the curves are filled from tado°'s day reports, read sparingly (electron/main.mjs). */
 
 export const DASHBOARD_FLAG = '--dashboard';
 // After a command, the bridge may still push the old power and setpoint for a few minutes (see the page's settling).
@@ -50,19 +50,75 @@ export function summary({ reading, live = null, mode = null, outage = false, sta
 
 /* Curves of the last hours, per room: measured temperature, setpoint and heating, cut to [from, to].
    local: the day reports of the history Tado° Manager records from the bridge (one per day the window covers,
-   oldest first). cloud: today's tado° report, when the main window has already loaded it (no request here).
-   The recorded history comes first; the cloud report only fills a room without any recorded temperature. */
+   oldest first). cloud: tado°'s day reports of the same days, when they were read (see gaps).
+   The recorded history comes first; the cloud reports only fill the times the bridge did not record.
+   source: 'bridge', 'cloud', or 'mixed' when the cloud filled gaps in the recorded history. */
 export const CURVE_HOURS = 12;
 export function curves({ rooms, local = [], cloud = [], from, to }) {
   const result = new Map();
   for (const room of rooms) {
-    const own = cut(local.map(day => day?.find(r => r.id === room.id)).filter(Boolean), from, to);
-    const report = cloud.find(r => r.id === room.id && !r.error);
-    const curve = own.temperature.length ? { ...own, source: 'bridge' }
-      : report ? { ...cut([report], from, to), source: 'cloud' } : null;
-    if (curve && (curve.temperature.length || curve.heat.length)) result.set(room.id, curve);
+    const days = local.map(day => day?.find(r => r.id === room.id)).filter(Boolean);
+    const own = cut(days, from, to);
+    const reports = cloud.map(day => day?.find(r => r.id === room.id && !r.error)).filter(Boolean);
+    let curve = { ...own, source: own.temperature.length || own.heat.length ? 'bridge' : null };
+    if (reports.length) {
+      const report = cut(reports, from, to), held = coverage(days);
+      const holes = key => free(held[key], from, to);
+      const fill = { temperature: report.temperature.filter(([t]) => holes('temperature').some(h => t >= h.from && t < h.to)),
+        target: clip(report.target, holes('target')), heat: clip(report.heat, holes('heat')) };
+      if (fill.temperature.length || fill.target.length || fill.heat.length) {
+        const by = (a, b) => a.from - b.from;
+        curve = { temperature: [...own.temperature, ...fill.temperature].sort((a, b) => a[0] - b[0]),
+          target: [...own.target, ...fill.target].sort(by), heat: [...own.heat, ...fill.heat].sort(by),
+          source: curve.source ? 'mixed' : 'cloud' };
+      }
+    }
+    if (curve.temperature.length || curve.heat.length) result.set(room.id, curve);
   }
   return result;
+}
+
+/* The times of [from, to] without any recorded temperature, in any room (rooms: the rooms tado° has a report for),
+   merged, shorter than `min` left out: what a cloud report can fill. A recorded value stands for 15 minutes. */
+export const MIN_GAP_MS = 10 * 60000;
+export function gaps({ rooms, local = [], from, to, min = MIN_GAP_MS }) {
+  const holes = rooms.flatMap(room => free(coverage(local.map(day => day?.find(r => r.id === room.id)).filter(Boolean))
+    .temperature, from, to));
+  return union(holes).filter(h => h.to - h.from >= min);
+}
+
+// What the recorded history holds, per kind: a temperature stands for HOLD_MS, an interval for itself.
+const HOLD_MS = 15 * 60000;
+function coverage(days) {
+  const temperature = union(days.flatMap(r => (Array.isArray(r.temperature) ? r.temperature : []))
+    .filter(([, v]) => Number.isFinite(v)).map(([t]) => ({ from: t, to: t + HOLD_MS })));
+  const own = key => days.flatMap(r => (Array.isArray(r[key]) ? r[key] : [])).filter(i => i.value !== undefined);
+  return { temperature, target: union([...temperature, ...own('target')]), heat: union([...temperature, ...own('heat')]) };
+}
+function union(spans) {
+  const merged = [];
+  for (const { from, to } of [...spans].filter(s => s.to > s.from).sort((a, b) => a.from - b.from)) {
+    const last = merged.at(-1);
+    if (last && from <= last.to) last.to = Math.max(last.to, to); else merged.push({ from, to });
+  }
+  return merged;
+}
+// The parts of [from, to] outside the (merged) spans.
+function free(spans, from, to) {
+  const holes = [];
+  let start = from;
+  for (const s of spans) {
+    if (s.to <= start) continue;
+    if (s.from >= to) break;
+    if (s.from > start) holes.push({ from: start, to: s.from });
+    start = Math.max(start, s.to);
+  }
+  if (start < to) holes.push({ from: start, to });
+  return holes;
+}
+function clip(intervals, holes) {
+  return intervals.flatMap(i => holes.filter(h => h.to > i.from && h.from < i.to)
+    .map(h => ({ from: Math.max(i.from, h.from), to: Math.min(i.to, h.to), value: i.value })));
 }
 /* The time axis of the charts: it starts with the first recorded value when the recording is more recent than the
    window (just after the recording started, 12 empty hours would squeeze the curves into a few pixels), with at least
