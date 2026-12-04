@@ -2,7 +2,7 @@
 
 Les changements notables de Tado° Manager sont notés ici. Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la numérotation suit le [versionnage sémantique](https://semver.org/lang/fr/).
 
-## [Non publié]
+## [1.1.1] - 2026-12-04
 
 ### Corrigé
 
@@ -45,6 +45,6 @@ Première version publiée.
 - Reprise des données de l’ancienne application MyTado.
 - Paquets installables pour Linux, Windows et macOS, avec leurs sommes SHA-256.
 
-[Non publié]: https://github.com/hansipie/TadoMngr/compare/v1.1.0...HEAD
+[1.1.1]: https://github.com/hansipie/TadoMngr/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/hansipie/TadoMngr/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/hansipie/TadoMngr/releases/tag/v1.0.0
