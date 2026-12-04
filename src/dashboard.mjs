@@ -64,6 +64,19 @@ export function curves({ rooms, local = [], cloud = [], from, to }) {
   }
   return result;
 }
+/* The time axis of the charts: it starts with the first recorded value when the recording is more recent than the
+   window (just after the recording started, 12 empty hours would squeeze the curves into a few pixels), with at least
+   MIN_SPAN_MS shown. The same axis for every room, so the charts line up. partial: nothing was recorded before
+   `since`, the time of the first value. */
+export const MIN_SPAN_MS = 3600000;
+export function curveSpan(curveMap, { from, to }, min = MIN_SPAN_MS) {
+  const starts = [...curveMap.values()].map(c => Math.min(c.temperature[0]?.[0] ?? Infinity, c.heat[0]?.from ?? Infinity))
+    .filter(Number.isFinite);
+  // A recording that starts within 15 minutes of the window covers it: the samples are 5 minutes apart at most.
+  if (!starts.length || Math.min(...starts) <= from + 15 * 60000) return { from, to, partial: false };
+  const since = Math.min(...starts);
+  return { from: Math.max(from, Math.min(since, to - min)), to, partial: true, since };
+}
 function cut(reports, from, to) {
   const intervals = key => reports.flatMap(r => (Array.isArray(r[key]) ? r[key] : []))
     .filter(i => i.to > from && i.from < to && i.value !== undefined)
