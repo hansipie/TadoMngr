@@ -24,10 +24,7 @@ Cette documentation décrit les échanges identifiés dans **l’application web
 
 Le XAPK, puis l’APK de base, ont été extraits, et les deux sources JavaScript sélectionnées analysées statiquement, sans exécution du bundle.
 
-
-Le graphe est **partiel** : 512 fichiers non sélectionnés, plafond de 4 000 nœuds sémantiques par fichier, aucune exécution du bundle. Une tentative de trace de l’URL token n’a trouvé aucun nœud dans ce graphe partiel ; ce résultat n’est pas utilisé comme preuve d’absence.
-
-Aucune décompilation du code natif n’est revendiquée.
+L’analyse est **partielle** : 512 fichiers non sélectionnés, plafond de 4 000 nœuds sémantiques par fichier. Une tentative de trace de l’URL token n’a trouvé aucun nœud dans ce graphe partiel ; ce résultat n’est pas utilisé comme preuve d’absence. Aucune décompilation du code Android natif n’est revendiquée.
 
 Les extraits ciblés ont ensuite été relevés séparément dans le texte extrait, sans exécution, avec Python. Ces extraits du code de l’application officielle **ne sont pas versionnés** : `scripts/extract-evidence.py` les régénère en local dans `docs/evidence/source-excerpts.json` (ignoré par git), avec leurs positions, leurs sources et leurs empreintes. Les empreintes SHA-256 du XAPK, de l’APK et des deux sources analysées sont conservées dans [`../test/fixtures/contracts.json`](../test/fixtures/contracts.json) (`provenance`) ; quand le fichier local existe, les tests vérifient qu’il correspond. Les positions sont des indices de caractères Unicode Python, pas des offsets DEX ou des adresses natives.
 
