@@ -23,9 +23,11 @@ import { reportDate } from '../src/client.mjs';
 import { Autostart, HIDDEN_FLAG, trayBitmap } from '../src/background.mjs';
 import { LEGACY, migrateLegacy } from '../src/migration.mjs';
 import { ThemeFile, validTheme } from '../src/theme.mjs';
+import { DASHBOARD_FLAG, SETTLE_MS, summary } from '../src/dashboard.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const ui = pathToFileURL(path.join(directory, '../renderer/index.html')).href;
+const dashboardUi = pathToFileURL(path.join(directory, '../renderer/dashboard.html')).href;
 const quota = new Quota();
 const transport = new Transport({ quota });
 const auth = new Auth(transport);
@@ -48,7 +50,9 @@ failover.on('event', type => {
 });
 // Background running: tray icon once a bridge is paired; closing the window then only hides it.
 let tray = null, quitting = false;
-const startHidden = process.argv.includes(HIDDEN_FLAG);
+// --dashboard (from a shortcut, or where the tray icon is not shown) opens the dashboard alone.
+const startDashboard = process.argv.includes(DASHBOARD_FLAG);
+const startHidden = process.argv.includes(HIDDEN_FLAG) || startDashboard;
 const autostart = new Autostart({
   directory: path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart'),
   // An AppImage runs from a temporary mount: start the AppImage file itself, not the mounted executable.
@@ -107,6 +111,7 @@ function pairing() {
     // A notice without data: the page asks for the values it shows (closed IPC list).
     live.on('update', () => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tadomngr-event', 'live');
+      dashboardChanged();
     });
   }
   return { store, local };
@@ -140,6 +145,7 @@ const NOTICES = {
 function notify(type) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tadomngr-event', type);
   updateTray();
+  dashboardChanged();
   if (NOTICES[type] && Notification.isSupported()) {
     const [title, body] = NOTICES[type];
     const notice = new Notification({ title, body, silent: false });
@@ -167,6 +173,58 @@ function showAbout() {
     message: `${name} ${version}`, detail: `Pilotage du chauffage tado°.\nCrédit : ${credit}` };
   void (mainWindow && mainWindow.isVisible() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options));
 }
+/* Dashboard (issue #6): a compact, read-only window opened from the tray menu or with --dashboard. It shows the last
+   reading of the home the main window read, with the bridge's real-time values on top: no request, no quota. It has
+   its own IPC channel, which only answers that window, with two actions (its summary, and opening the main window). */
+let dashboardWindow = null, reading = null;
+const settle = new Map();
+function keepReading(homeId, generation, rooms) {
+  if (!Array.isArray(rooms)) return;
+  const name = failover.mode === 'local' ? local.homeName(homeId) : client.names(homeId, generation).home;
+  reading = { homeId, generation, name, mode: failover.mode, at: Date.now(), rooms: structuredClone(rooms) };
+  dashboardChanged();
+}
+function forgetReading() { reading = null; settle.clear(); dashboardChanged(); }
+// After a command, the bridge's power and setpoint are held back for a while, as in the main window.
+function settled(action, args, value) {
+  if (value?.cancelled) return;
+  const until = Date.now() + SETTLE_MS;
+  if (action === 'command') settle.set(`${args[0]}:${args[2]}`, until);
+  else if (reading?.homeId === args[0]) for (const room of reading.rooms) settle.set(`${args[0]}:${room.id}`, until);
+}
+function dashboardSummary() {
+  const live = reading?.generation === 'CLASSIC' ? liveRooms(reading.homeId) : null;
+  return summary({ reading, live, mode: failover.mode, outage: failover.outage, status: trayState().text,
+    quota: quota.status(), settle });
+}
+// A notice without data, like the main window's: the dashboard asks for its summary again.
+function dashboardChanged() {
+  if (dashboardWindow && !dashboardWindow.isDestroyed()) dashboardWindow.webContents.send('tadomngr-dashboard-update');
+}
+function showDashboard() {
+  if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+    if (dashboardWindow.isMinimized()) dashboardWindow.restore();
+    dashboardWindow.show(); dashboardWindow.focus();
+    return;
+  }
+  const win = new BrowserWindow({
+    width: 440, height: 720, minWidth: 360, minHeight: 400, title: 'Tado° Manager · Dashboard', show: false,
+    backgroundColor: windowBackground(), autoHideMenuBar: true,
+    webPreferences: { preload: path.join(directory, 'dashboard-preload.cjs'),
+      nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false },
+  });
+  dashboardWindow = win;
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', event => event.preventDefault());
+  win.webContents.on('will-attach-webview', event => event.preventDefault());
+  win.once('ready-to-show', () => { win.show(); win.focus(); });
+  win.on('closed', () => {
+    if (dashboardWindow === win) dashboardWindow = null;
+    // Opened alone (--dashboard) without a tray icon: nothing else is visible, so closing it quits.
+    if (!tray && !quitting && !(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible())) app.quit();
+  });
+  void win.loadURL(dashboardUi);
+}
 function trayState() {
   const driving = !!autopilot?.status().driving;
   if (failover.outage) return { colour: 'local', text: driving ? 'Internet coupé · pilotage local actif' : 'Internet coupé · pilotage local à l’arrêt' };
@@ -183,6 +241,7 @@ function updateTray() {
     { label: text, enabled: false },
     { type: 'separator' },
     { label: 'Ouvrir Tado° Manager', click: showWindow },
+    { label: 'Dashboard', click: showDashboard },
     { label: 'À propos', click: showAbout },
     { label: 'Quitter Tado° Manager', click: () => { quitting = true; app.quit(); } },
   ]));
@@ -243,7 +302,7 @@ function createWindow() {
     if (tray && !quitting) { event.preventDefault(); loginWindow?.close(); mainWindow.hide(); }
   });
   mainWindow.on('closed', () => { mainWindow = null; loginWindow?.close(); auth.logout(); client.clear();
-    void leaveLocal(); });
+    forgetReading(); void leaveLocal(); });
   void mainWindow.loadURL(ui);
 }
 
@@ -491,6 +550,7 @@ async function dispatch(action, args) {
     // Signing out also forgets the session kept on this computer.
     await forgetSession();
     live?.stop();
+    forgetReading();
     await failover.signOut();
     return { connected: false };
   }
@@ -812,7 +872,10 @@ async function migrate() {
 
 // One instance only: starting Tado° Manager again shows the running one.
 if (!app.requestSingleInstanceLock()) app.quit();
-else app.on('second-instance', () => { if (app.isReady()) showWindow(); });
+else app.on('second-instance', (_event, argv) => {
+  if (!app.isReady()) return;
+  if (argv.includes(DASHBOARD_FLAG)) showDashboard(); else showWindow();
+});
 app.on('before-quit', () => { quitting = true; });
 
 app.whenReady().then(async () => {
@@ -822,13 +885,21 @@ if (!(await migrate())) { app.exit(0); return; }
 secureSession(session.defaultSession);
 nativeTheme.themeSource = await themeFile().load();
 // The window background (seen while resizing or loading) follows the theme, whatever changed it.
-nativeTheme.on('updated', () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(windowBackground()); });
+nativeTheme.on('updated', () => {
+  for (const win of [mainWindow, dashboardWindow]) if (win && !win.isDestroyed()) win.setBackgroundColor(windowBackground());
+});
 ipcMain.handle('tadomngr', async (event, action, ...args) => {
   if (!mainWindow || event.sender !== mainWindow.webContents
     || event.senderFrame !== mainWindow.webContents.mainFrame
     || event.senderFrame.url !== ui) throw new Error('Forbidden sender');
   try {
-    return { ok: true, value: await dispatch(action, args), quota: quota.status() };
+    const value = await dispatch(action, args);
+    // What the dashboard shows: the rooms just read, and the commands just sent.
+    if (action === 'snapshot') keepReading(args[0], args[1], value);
+    if (action === 'command' || action === 'homeAction') settled(action, args, value);
+    // The quota figure may have moved with any call.
+    dashboardChanged();
+    return { ok: true, value, quota: quota.status() };
   } catch (error) {
     // A network failure on a real request is a hint for the internet watch.
     if (error instanceof ProtocolError) monitor?.report(error.code);
@@ -843,10 +914,22 @@ ipcMain.handle('tadomngr', async (event, action, ...args) => {
     } };
   }
 });
+// Only the dashboard window may use its channel, and only for its two read-only actions.
+ipcMain.handle('tadomngr-dashboard', async (event, action) => {
+  // A last request from a dashboard being closed (at shutdown): no window, nothing to answer.
+  if (!dashboardWindow) return { ok: false, error: { code: 'CLOSED' } };
+  if (event.sender !== dashboardWindow.webContents
+    || event.senderFrame !== dashboardWindow.webContents.mainFrame
+    || event.senderFrame.url !== dashboardUi) throw new Error('Forbidden sender');
+  if (action === 'summary') return { ok: true, value: dashboardSummary() };
+  if (action === 'open') { showWindow(); return { ok: true, value: true }; }
+  return { ok: false, error: { code: 'INVALID_ACTION' } };
+});
 createWindow();
+if (startDashboard) showDashboard();
 // The watch and the tray do not wait for the page. Started hidden without a paired bridge: nothing to do
-// in the background, so the window is shown.
-void watch().then(() => { if (startHidden && !tray) showWindow(); });
+// in the background, so the window is shown (unless the dashboard was asked for: it is the window then).
+void watch().then(() => { if (startHidden && !startDashboard && !tray) showWindow(); });
 });
 app.on('activate', () => { if (!mainWindow) createWindow(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !tray) app.quit(); });

@@ -1,0 +1,63 @@
+/* Dashboard: a summary of the home, built only from what Tado° Manager already holds. That is the last reading of the
+   rooms (cloud or local), with the bridge's real-time values on top when a bridge is paired. Building it never sends a
+   request, so it never uses tado° quota. */
+
+export const DASHBOARD_FLAG = '--dashboard';
+// After a command, the bridge may still push the old power and setpoint for a few minutes (see the page's settling).
+export const SETTLE_MS = 5 * 60000;
+
+const finite = value => (Number.isFinite(value) ? value : null);
+
+/* reading: { homeId, generation, name, mode, at, rooms } or null. live: { source, updatedAt, rooms } or null.
+   settle: Map of "homeId:roomId" to the time until which the bridge's power and setpoint are ignored. */
+export function summary({ reading, live = null, mode = null, outage = false, status = '', quota = null,
+  settle = new Map(), now = Date.now() }) {
+  const base = { ready: !!reading, mode, outage, status, quota: quotaLine(mode === 'cloud' ? quota : null, now) };
+  if (!reading) return { ...base, home: null, readAt: null, live: null, presence: null, rooms: [], alerts: base.quota?.alert ? [base.quota.text] : [] };
+  const patches = new Map((live?.source ? live.rooms : []).map(p => [p.id, p]));
+  const rooms = reading.rooms.map(room => {
+    const shown = {
+      id: room.id, name: room.name || `Pièce ${room.id}`, type: room.type, local: !!room.local,
+      online: room.online !== false, current: finite(room.current), humidity: finite(room.humidity),
+      target: finite(room.target), power: room.power ?? null, lowBattery: room.lowBattery ?? null,
+      heating: room.heating ?? (Number.isFinite(room.heatingPower) ? room.heatingPower > 0 : null),
+      manual: room.manual ?? null,
+    };
+    const patch = patches.get(room.id);
+    // An offline reading from the bridge never hides the last cloud values (same rule as the main window).
+    if (!patch || (!patch.online && !room.local)) return shown;
+    const lagging = !room.local && (settle.get(`${reading.homeId}:${room.id}`) ?? 0) > now;
+    for (const key of ['online', 'current', 'humidity', 'target', 'power', 'heating', 'lowBattery']) {
+      if (!(key in patch)) continue;
+      if (lagging && ['power', 'target', 'heating'].includes(key)) continue;
+      // In cloud mode, a value the bridge does not have (null) never hides the cloud's.
+      if (room.local || patch[key] !== null) shown[key] = patch[key];
+    }
+    return shown;
+  });
+  const away = reading.rooms.map(r => r.away).filter(a => a === true || a === false);
+  const alerts = [];
+  const names = list => list.map(r => r.name).join(', ');
+  const offline = rooms.filter(r => !r.online);
+  if (offline.length) alerts.push(`Hors ligne : ${names(offline)}`);
+  const battery = rooms.filter(r => r.lowBattery === true);
+  if (battery.length) alerts.push(`Pile faible : ${names(battery)}`);
+  if (base.quota?.alert) alerts.push(base.quota.text);
+  return { ...base, home: reading.name || `Maison ${reading.homeId}`, readAt: reading.at,
+    live: live?.source ? { source: live.source, updatedAt: live.updatedAt ?? null } : null,
+    presence: away.length ? (away.includes(true) ? 'away' : 'home') : null, rooms, alerts };
+}
+
+const clock = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+// The quota in one line, with whether it deserves an alert (exhausted, or down to the reserve kept for commands).
+export function quotaLine(q, now = Date.now()) {
+  if (!q) return null;
+  if (q.blockedUntil && q.blockedUntil > now) {
+    return { text: `Quota tado° épuisé · rechargé vers ${clock(q.blockedUntil)}`, level: 'out', alert: true };
+  }
+  if (q.remaining === null || q.remaining === undefined) return { text: 'Quota tado° : inconnu pour l’instant', level: 'ok', alert: false };
+  const low = q.remaining <= q.reserve;
+  return { text: `Quota tado° : ${q.remaining} requête${q.remaining > 1 ? 's' : ''} restante${q.remaining > 1 ? 's' : ''} aujourd’hui`
+    + (q.estimated ? ' (estimation)' : ''), level: low ? 'low' : 'ok', alert: low };
+}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>Tado° Manager · Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="dashboard.css">
+  <script src="dashboard.js" defer></script>
+</head>
+<body class="dashboard">
+  <header>
+    <div>
+      <h1 class="brand">Tado<span>°</span> Manager</h1>
+      <p id="dash-home">Dashboard</p>
+    </div>
+    <span class="pill" id="dash-live" hidden></span>
+  </header>
+  <main>
+    <p class="dash-status" id="dash-status" role="status" aria-live="polite"></p>
+    <p class="dash-presence" id="dash-presence" hidden></p>
+    <p class="dash-empty" id="dash-empty" hidden>Rien n’a encore été lu. Ouvrez Tado° Manager et connectez-vous (ou passez en mode local) :
+      la synthèse apparaît ici dès la première lecture des pièces.</p>
+    <ul class="dash-rooms" id="dash-rooms" aria-label="Pièces"></ul>
+    <ul class="dash-alerts" id="dash-alerts" aria-label="Alertes"></ul>
+    <p class="dash-quota" id="dash-quota" hidden></p>
+    <p class="dash-age" id="dash-age"></p>
+    <button id="dash-open" class="primary">Ouvrir Tado° Manager</button>
+  </main>
+</body>
+</html>
