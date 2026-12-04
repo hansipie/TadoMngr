@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { curves, quotaLine, summary } from '../src/dashboard.mjs';
+import { curveSpan, curves, quotaLine, summary } from '../src/dashboard.mjs';
 
 const NOW = 1_800_000_000_000;
 const cloudRoom = (over = {}) => ({ id: 1, name: 'Salon', type: 'HEATING', online: true, current: 20.5, humidity: 48,
@@ -97,4 +97,23 @@ test('curves: the recorded history across midnight, cut to the window, the cloud
   assert.equal(s.rooms[0].curve.source, 'bridge');
   assert.equal(s.rooms[1].curve, null);
   assert.deepEqual(s.span, { from, to });
+});
+
+test('a recording that has just started is not squeezed into the edge of a 12-hour axis', () => {
+  const H = 3600000, M = 60000, span = { from: NOW - 12 * H, to: NOW };
+  // The case seen for real: yesterday's history ends outside the window, today's recording started 3 minutes ago.
+  const map = curves({ rooms: [{ id: 2 }, { id: 11 }], from: span.from, to: span.to, local: [
+    [{ id: 2, temperature: [[span.from - 2 * H, 18.2]], target: [], heat: [] }],
+    [{ id: 2, temperature: [[NOW - 3 * M, 18.3], [NOW - 2 * M, 18.3]], target: [], heat: [{ from: NOW - 3 * M, to: NOW, value: 2 }] },
+      { id: 11, temperature: [[NOW - 2 * M, 18.9]], target: [], heat: [] }]] });
+  assert.deepEqual(curveSpan(map, span), { from: NOW - H, to: NOW, partial: true, since: NOW - 3 * M });
+  // Recorded for 5 hours: the axis starts with it.
+  const five = curves({ rooms: [{ id: 2 }], from: span.from, to: span.to,
+    local: [[{ id: 2, temperature: [[NOW - 5 * H, 18], [NOW - M, 19]], target: [], heat: [] }]] });
+  assert.deepEqual(curveSpan(five, span), { from: NOW - 5 * H, to: NOW, partial: true, since: NOW - 5 * H });
+  // Recorded over the whole window, or nothing at all: the asked window.
+  const full = curves({ rooms: [{ id: 2 }], from: span.from, to: span.to,
+    local: [[{ id: 2, temperature: [[span.from - H, 18], [span.from + M, 18.5], [NOW - M, 19]], target: [], heat: [] }]] });
+  assert.deepEqual(curveSpan(full, span), { ...span, partial: false });
+  assert.deepEqual(curveSpan(new Map(), span), { ...span, partial: false });
 });

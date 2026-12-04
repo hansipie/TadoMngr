@@ -43,6 +43,7 @@ body.dashboard main > p { margin: 0; }
 .dash-chart .heat.level-2 { fill-opacity: .32; }
 .dash-chart .heat.level-3 { fill-opacity: .45; }
 .dash-chart .target { fill: none; stroke: #f47230; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.dash-chart .temp-dot { fill: #257de0; }
 .dash-chart .temp { fill: none; stroke: #257de0; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .dash-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12px; color: var(--muted-2); }
 .dash-legend .key { display: inline-flex; align-items: center; gap: 6px; }

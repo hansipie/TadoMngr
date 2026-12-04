@@ -51,12 +51,16 @@ function chart(curve, span, name) {
     svg('line', { x1: LEFT, x2: W, y1: y(v), y2: y(v), class: 'grid' }, root);
     svg('text', { x: LEFT - 4, y: y(v) + 3.5, 'text-anchor': 'end', class: 'tick' }, root).textContent = v + '°';
   }
-  // Hour marks every 3 hours, on the hour.
-  const first = new Date(span.from); first.setMinutes(0, 0, 0);
-  for (let t = first.getTime() + 3600000; t < span.to; t += 3600000) {
-    if (new Date(t).getHours() % 3) continue;
+  // Time marks on round times: every 3 hours over a long span, every hour, or every 15 minutes just after the
+  // recording started (the axis then starts with it, see curveSpan).
+  const length = span.to - span.from, step = length > 6 * 3600000 ? 3 * 3600000 : length > 2 * 3600000 ? 3600000 : 15 * 60000;
+  const zone = new Date(span.from).getTimezoneOffset() * 60000;
+  for (let t = Math.ceil((span.from - zone) / step) * step + zone; t < span.to; t += step) {
+    if (t - span.from < 5 * 60000) continue;
+    const d = new Date(t);
     svg('line', { x1: x(t), x2: x(t), y1: TOP, y2: TOP + ph, class: 'grid' }, root);
-    svg('text', { x: x(t), y: H - 3, 'text-anchor': 'middle', class: 'tick' }, root).textContent = new Date(t).getHours() + 'h';
+    svg('text', { x: x(t), y: H - 3, 'text-anchor': 'middle', class: 'tick' }, root).textContent =
+      d.getMinutes() ? `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}` : `${d.getHours()}h`;
   }
   let target = '';
   for (const i of curve.target) if (Number.isFinite(i.value)) target += `M${x(i.from).toFixed(1)} ${y(i.value).toFixed(1)}H${x(i.to).toFixed(1)}`;
@@ -67,6 +71,11 @@ function chart(curve, span, name) {
     prev = t;
   }
   if (line) svg('path', { d: line, class: 'temp' }, root);
+  // A value without a neighbour (the first sample, or after a gap) draws no line: it is shown as a dot.
+  curve.temperature.forEach(([t, v], n, all) => {
+    const alone = (n === 0 || t - all[n - 1][0] > GAP_MS) && (n === all.length - 1 || all[n + 1][0] - t > GAP_MS);
+    if (alone) svg('circle', { cx: x(t), cy: y(v), r: 2.5, class: 'temp-dot' }, root);
+  });
   return root;
 }
 
@@ -107,13 +116,19 @@ function render(s = current) {
   // The legend says where the curves come from; without any, how to get them (no request is made for them).
   const drawn = s.rooms.filter(r => r.curve);
   $('dash-legend').hidden = !drawn.length;
-  $('dash-curves-note').hidden = !s.ready || drawn.length === s.rooms.length;
-  $('dash-curves-note').textContent = drawn.length
-    ? 'Pas de courbe pour les autres pièces : aucune valeur enregistrée sur cette période.'
-    : 'Pas de courbe pour l’instant : elles viennent des valeurs du bridge, que Tado° Manager enregistre au fil de l’eau, '
-      + 'ou de l’Historique du jour, une fois chargé dans la fenêtre principale.';
+  const notes = [];
+  if (!drawn.length) notes.push('Pas de courbe pour l’instant : elles viennent des valeurs du bridge, que Tado° Manager '
+    + 'enregistre au fil de l’eau, ou de l’Historique du jour, une fois chargé dans la fenêtre principale.');
+  else {
+    if (drawn.length < s.rooms.length) notes.push('Pas de courbe pour les autres pièces : aucune valeur enregistrée sur cette période.');
+    if (s.span?.partial) notes.push(`Rien n’a été enregistré avant ${hour(s.span.since)} sur les 12 dernières heures `
+      + '(Tado° Manager fermé, ou enregistrement tout juste commencé) : les courbes s’allongent au fil du temps.');
+  }
+  $('dash-curves-note').hidden = !s.ready || !notes.length;
+  $('dash-curves-note').textContent = notes.join(' ');
   const sources = new Set(drawn.map(r => r.curve.source));
-  $('dash-legend-source').textContent = (s.span ? `${Math.round((s.span.to - s.span.from) / 3600000)} dernières heures · ` : '')
+  $('dash-legend-source').textContent = (s.span ? (s.span.partial ? `depuis ${hour(s.span.since)} · `
+    : `${Math.round((s.span.to - s.span.from) / 3600000)} dernières heures · `) : '')
     + [sources.has('bridge') ? 'valeurs du bridge' : null, sources.has('cloud') ? 'rapport tado° du jour' : null].filter(Boolean).join(' et ');
   $('dash-alerts').replaceChildren(...s.alerts.map(text => node('li', text)));
   $('dash-quota').hidden = !s.quota || s.quota.alert;

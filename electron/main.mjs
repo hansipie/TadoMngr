@@ -23,7 +23,7 @@ import { localDate, reportDate } from '../src/client.mjs';
 import { Autostart, HIDDEN_FLAG, trayBitmap } from '../src/background.mjs';
 import { LEGACY, migrateLegacy } from '../src/migration.mjs';
 import { ThemeFile, validTheme } from '../src/theme.mjs';
-import { CURVE_HOURS, DASHBOARD_FLAG, SETTLE_MS, curves, summary } from '../src/dashboard.mjs';
+import { CURVE_HOURS, DASHBOARD_FLAG, SETTLE_MS, curveSpan, curves, summary } from '../src/dashboard.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const ui = pathToFileURL(path.join(directory, '../renderer/index.html')).href;
@@ -215,7 +215,8 @@ async function dashboardCurves() {
   catch { /* no recorded history */ }
   const cloud = todayReport?.homeId === reading.homeId && todayReport.generation === reading.generation
     && todayReport.date === localDate(new Date(to)) ? todayReport.rooms : [];
-  const value = { curveMap: curves({ rooms: reading.rooms, local, cloud, from, to }), span: { from, to } };
+  const curveMap = curves({ rooms: reading.rooms, local, cloud, from, to });
+  const value = { curveMap, span: curveSpan(curveMap, { from, to }) };
   drawnCache = { key, at: to, value };
   return value;
 }
