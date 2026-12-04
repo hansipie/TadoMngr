@@ -23,4 +23,5 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: npm run check
       - run: npm run test:coverage
-      - run: npm audit --audit-level=high
+      # Runtime dependencies only: build tools (electron-builder, node-gyp) are not shipped in the app.
+      - run: npm audit --audit-level=high --omit=dev
