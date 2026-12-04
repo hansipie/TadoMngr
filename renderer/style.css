@@ -74,7 +74,13 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: v
 #message.error { color: var(--error); }
 #retry-homes { margin-bottom: 20px; }
 #welcome { padding: 36px; border-radius: 18px; background: var(--welcome-bg); max-width: 720px; }
-#rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+/* Tiles: a centred table of same-size tiles. The columns have a fixed width and as many fit as the window allows; every
+   row has that many cells (the last one may be partly empty) and every row takes the tallest tile's height. The home
+   actions and the devices note sit below the tiles' grid, at full width. */
+#rooms, #devices { display: flex; flex-direction: column; gap: 20px; }
+.tiles { display: grid; justify-content: center; grid-auto-rows: 1fr; gap: 20px; }
+#rooms .tiles { grid-template-columns: repeat(auto-fit, min(300px, 100%)); }
+#devices .tiles { grid-template-columns: repeat(auto-fit, min(320px, 100%)); }
 /* Room card: the front shows the state; a controllable card flips over to its back, which holds the controls.
    Both faces sit in the same grid cell, so the card takes the height of the taller one. */
 .room { perspective: 1400px; --tint: var(--surface); --edge: var(--border); }
@@ -156,7 +162,7 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: v
 .span-ticks .span-infinity { font-size: 15px; line-height: 1; }
 @media (prefers-reduced-motion: reduce) { .span-thumb, .span-slider.dragging .span-thumb { transition: none; } }
 /* Home-wide actions, under the cards: away / back home, Programme, Boost, OFF. */
-.home-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 14px; margin-top: 4px; }
+.home-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 14px; margin-top: 4px; }
 .home-actions > button { display: inline-flex; align-items: center; gap: 9px; padding: 11px 18px; border-radius: 12px; min-height: 48px; }
 .home-icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .home-presence[aria-pressed="true"] { background: var(--amber-bg); border-color: var(--amber); color: var(--amber-ink); }
@@ -168,7 +174,6 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: v
 .home-boost small { font-weight: 500; color: var(--boost-note); font-size: 12px; }
 .home-boost:hover:not(:disabled) { background: var(--boost-bg); border-color: var(--boost-border); }
 /* Devices tab: one block per room, one line per device. */
-#devices { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
 .device-room { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px; }
 .device-room h2 { margin: 0 0 10px; font-size: 18px; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .device-count { font-size: 12px; font-weight: 500; color: var(--muted); }
@@ -191,7 +196,7 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: v
 .device-tag.warn { background: var(--tag-warn-bg); color: var(--tag-warn-ink); font-weight: 600; }
 .device-tag.muted { background: transparent; color: var(--muted); padding-left: 0; }
 .device-none, .devices-empty { color: var(--muted); }
-.devices-note { grid-column: 1 / -1; color: var(--muted); font-size: 13px; margin: 0; }
+.devices-note { color: var(--muted); font-size: 13px; margin: 0; }
 /* Heating intensity, top right of the front: outline (none), orange flame (moderate), red flame with a core (strong). */
 .room .front { position: relative; }
 .room .front h2 { padding-right: 48px; }
@@ -342,9 +347,23 @@ footer { margin-top: 35px; line-height: 1.8; font-size: 12px; }
 @media (prefers-color-scheme: dark) { .select-wrap::after { border-color: var(--accent-ink); } }
 
 /* Theme picker, in the header beside "À propos": a small version of the home picker. */
-.theme-picker { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--muted-2); }
-.theme-picker .select-wrap select { min-width: 0; padding: 7px 34px 7px 10px; border-radius: 8px; font-size: 13px; }
-.theme-picker .select-wrap::after { right: 12px; width: 6px; height: 6px; }
+/* Round icon buttons: the theme switch in the header and the About button. */
+.icon-round { width: 32px; height: 32px; padding: 0; border-radius: 50%; border-color: var(--border); background: var(--surface);
+  color: var(--muted-2); display: inline-grid; place-items: center; line-height: 1;
+  transition: background-color .15s, border-color .15s, color .15s, transform .15s; }
+.icon-round:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); transform: scale(1.08); }
+/* Tooltip (data-tip): above the button, right-aligned since these buttons sit in the window's right corner; shown at
+   once on hover and on keyboard focus. The text is also the button's aria-label. */
+.icon-round[data-tip] { position: relative; }
+.icon-round[data-tip]::after { content: attr(data-tip); position: absolute; right: 0; bottom: calc(100% + 8px); padding: 6px 10px;
+  border-radius: 8px; background: var(--fg); color: var(--surface); font-size: 12px; font-weight: 600; white-space: nowrap;
+  box-shadow: 0 4px 12px rgb(var(--shadow) / .18); pointer-events: none; opacity: 0; transform: translateY(4px);
+  transition: opacity .15s, transform .15s; }
+.icon-round[data-tip]:hover::after, .icon-round[data-tip]:focus-visible::after { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .icon-round { transition: none; } .icon-round:hover:not(:disabled) { transform: none; } .icon-round[data-tip]::after { transition: none; } }
+/* Theme switch: shows the current choice (computer: system, sun: light, moon: dark). */
+#theme g { display: none; }
+#theme[data-theme="system"] .theme-system, #theme[data-theme="light"] .theme-light, #theme[data-theme="dark"] .theme-dark { display: inline; }
 
 /* Status bar: home picker and session badges, fixed at the bottom of the window. */
 .statusbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; align-items: center; gap: 12px;
@@ -357,14 +376,23 @@ body:has(#statusbar:not([hidden])) main { padding-bottom: 70px; }
 .statusbar #updated { margin-left: auto; font-variant-numeric: tabular-nums; }
 /* About */
 button.link { border-color: transparent; background: transparent; color: var(--muted-2); }
-/* The About button sits in the bottom right corner of the window, over the status bar's right end when it shows. */
-#about-open { position: fixed; right: 16px; bottom: 16px; z-index: 11; width: 32px; height: 32px; padding: 0; border-radius: 50%;
-  border-color: var(--border); background: var(--surface); font-weight: 700; font-size: 16px; line-height: 1; display: inline-grid; place-items: center; }
-body:has(#statusbar:not([hidden])) #about-open { bottom: 7px; }
-.statusbar { padding-right: max(64px, 5%, calc((100% - 1240px) / 2 + 5%)); }
+/* The theme switch and the About button sit in the bottom right corner of the window, over the status bar's right
+   end when it shows. */
+.corner-actions { position: fixed; right: 16px; bottom: 16px; z-index: 11; display: flex; gap: 8px; }
+body:has(#statusbar:not([hidden])) .corner-actions { bottom: 7px; }
+.statusbar { padding-right: max(144px, 5%, calc((100% - 1240px) / 2 + 5%)); }
+/* Wide view (the corner's width button): the page takes the whole window width; the history shows two charts a row. */
+#wide g { display: none; }
+#wide[aria-pressed="false"] .wide-off, #wide[aria-pressed="true"] .wide-on { display: inline; }
+body.wide main { max-width: none; }
+body.wide .statusbar { padding-left: 5%; padding-right: max(144px, 5%); }
+#history-rooms.two-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+#history-rooms.two-cols > .weather { grid-column: 1 / -1; }
+#about-open { font-weight: 700; font-size: 16px; }
 #about { border: 1px solid var(--border); border-radius: 14px; padding: 24px 28px; min-width: 300px; text-align: center;
   color: var(--fg); background: var(--surface); }
 #about::backdrop { background: var(--backdrop); }
+#about .about-icon { display: block; width: 96px; height: 96px; margin: 0 auto 4px; }
 #about .brand { margin: 0 0 6px; }
 #about p { margin: 6px 0; }
 #about form { margin-top: 16px; }

@@ -335,9 +335,16 @@ function renderHistory() {
   const tStep = tValues.length && Math.max(...tValues) - Math.min(...tValues) > 8 ? 2 : 1;
   const [t0, t1] = domain(tValues, 4, tStep);
   const [h0, h1] = domain(ok.flatMap(r => r.humidity.map(p => p[1])), 20, 10);
-  const width = Math.max(host.clientWidth - 2, 480);
+  // Wide view: two charts a row, when each still gets the usual minimum width. The weather strip spans the row.
+  // A chart takes its card's inner width (cards have 20 px side padding), which also leaves room for the scroll bar
+  // that may appear once the charts are in.
+  const COLUMN_GAP = 18, CARD_PADDING = 40, MIN_WIDTH = 480;
+  const twoCols = document.body.classList.contains('wide') && host.clientWidth >= 2 * (MIN_WIDTH + CARD_PADDING) + COLUMN_GAP;
+  host.classList.toggle('two-cols', twoCols);
+  const fullWidth = Math.max(host.clientWidth - CARD_PADDING - 2, MIN_WIDTH);
+  const width = twoCols ? Math.floor((host.clientWidth - COLUMN_GAP) / 2) - CARD_PADDING - 2 : fullWidth;
   const withWeather = ok.find(r => r.weather.condition.length || r.weather.sunny.length);
-  if (withWeather) weatherCard(host, withWeather.weather, { width, x0, x1 });
+  if (withWeather) weatherCard(host, withWeather.weather, { width: fullWidth, x0, x1 });
 
   for (const room of historyData) {
     const card = node('article', undefined, 'history-room');

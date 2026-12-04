@@ -12,12 +12,10 @@
 </head>
 <body>
   <header><div class="brand-block"><img class="brand-icon" src="icon.svg" alt="" width="52" height="52"><div><h1 class="brand">Tado<span>°</span> Manager</h1><p>Votre chauffage, sur votre bureau.</p></div></div>
-    <div class="actions"><label class="theme-picker" title="Apparence de Tado° Manager">Thème
-      <span class="select-wrap"><select id="theme" data-free="true" aria-label="Thème de l’interface">
-        <option value="system">Système</option><option value="light">Clair</option><option value="dark">Sombre</option>
-      </select></span></label><button id="login">Se connecter avec tado°</button><button id="logout" data-free="true" hidden title="Ferme la session tado° et efface la session gardée sur cet ordinateur">Se déconnecter</button></div>
+    <div class="actions"><button id="login">Se connecter avec tado°</button><button id="logout" data-free="true" hidden title="Ferme la session tado° et efface la session gardée sur cet ordinateur">Se déconnecter</button></div>
   </header>
   <dialog id="about" aria-labelledby="about-title">
+    <img class="about-icon" src="icon.svg" alt="" width="96" height="96">
     <p class="brand" id="about-title">Tado<span>°</span> Manager</p>
     <p id="about-version">Version —</p>
     <p class="hint">Pilotage du chauffage tado°, en ligne ou en local (HomeKit).</p>
@@ -188,6 +186,13 @@
     <span class="pill" id="sb-live" hidden></span>
     <span id="updated" aria-live="polite"></span>
   </footer>
-  <button id="about-open" class="link" data-free="true" aria-haspopup="dialog" aria-label="À propos" title="À propos"><span aria-hidden="true">?</span></button>
+  <div class="corner-actions"><button id="wide" class="icon-round" data-free="true" aria-pressed="false" aria-label="Occuper toute la largeur de la fenêtre" data-tip="Occuper toute la largeur de la fenêtre"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <g class="wide-off"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></g>
+      <g class="wide-on"><path d="M3 12h7M14 12h7M6 8l4 4-4 4M18 8l-4 4 4 4"/></g>
+    </svg></button><button id="theme" class="icon-round" data-free="true" data-theme="system" aria-label="Thème : Système. Passer à Clair" data-tip="Thème : Système. Passer à Clair"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <g class="theme-system"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></g>
+      <g class="theme-light"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g>
+      <g class="theme-dark"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></g>
+    </svg></button><button id="about-open" class="icon-round" data-free="true" aria-haspopup="dialog" aria-label="À propos" data-tip="À propos"><span aria-hidden="true">?</span></button></div>
 </body>
 </html>

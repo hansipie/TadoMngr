@@ -621,7 +621,9 @@ function flipCard(card, open) {
   else front.focus({ preventScroll: true });
 }
 function renderRooms() {
-  $('rooms').replaceChildren();
+  // The tiles have their own grid, so that the home actions below them do not take a tile's row height.
+  const tiles = node('div', undefined, 'tiles');
+  $('rooms').replaceChildren(tiles);
   for (const room of rooms) {
     const card = node('article', undefined, 'room');
     card.dataset.room = String(room.id);
@@ -641,7 +643,7 @@ function renderRooms() {
     card.append(inner);
     if (!room.controllable) {
       front.append(node('p', 'Lecture seule : pièce hors ligne, type non pris en charge ou capacités manquantes.', 'readonly'));
-      $('rooms').append(card); continue;
+      tiles.append(card); continue;
     }
     card.classList.add('controllable');
     front.tabIndex = 0;
@@ -725,7 +727,7 @@ function renderRooms() {
     front.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
     });
-    $('rooms').append(card);
+    tiles.append(card);
   }
   if (!localMode && rooms.some(r => r.controllable)) $('rooms').append(homeBar());
   if (!$('devices').hidden) renderDevices();
@@ -795,6 +797,8 @@ function renderDevices() {
       : 'Aucune pièce lue pour l’instant.', 'devices-empty'));
     return;
   }
+  const tiles = node('div', undefined, 'tiles');
+  section.append(tiles);
   for (const room of listed) {
     const block = node('article', undefined, 'device-room');
     const title = node('h2', room.name || 'Pièce ' + room.id);
@@ -806,7 +810,7 @@ function renderDevices() {
     }
     if (!room.devices.length) list.append(node('li', 'Aucun appareil dans cette pièce.', 'device-none'));
     block.append(title, list);
-    section.append(block);
+    tiles.append(block);
   }
   const source = localMode ? 'Carte des appareils enregistrée lors de l’appairage du bridge.' : 'Liste tirée de la dernière lecture des pièces : « Actualiser » la met à jour.';
   section.append(node('p', source, 'devices-note'));
@@ -1327,16 +1331,46 @@ $('reconcile-done').addEventListener('click', () => run(async () => {
 
 /* Theme: system, light or dark, kept by the main process. Usable at any time, even during an operation. The page
    itself follows prefers-color-scheme, which the main process sets from this choice. */
+const THEMES = { system: 'Système', light: 'Clair', dark: 'Sombre' };
+const NEXT_THEME = { system: 'light', light: 'dark', dark: 'system' };
+function showTheme(theme) {
+  if (!THEMES[theme]) theme = 'system';
+  const button = $('theme');
+  button.dataset.theme = theme;
+  const label = `Thème : ${THEMES[theme]}. Passer à ${THEMES[NEXT_THEME[theme]]}`;
+  button.setAttribute('aria-label', label);
+  button.dataset.tip = label;
+}
+showTheme('system');
 (async () => {
-  try { $('theme').value = (await call('theme')).theme; } catch { /* "Système" stays selected */ }
+  try { showTheme((await call('theme')).theme); } catch { /* "Système" stays shown */ }
 })();
-$('theme').addEventListener('change', async () => {
-  const wanted = $('theme').value;
-  try { $('theme').value = (await call('themeSet', wanted)).theme; }
+$('theme').addEventListener('click', async () => {
+  const wanted = NEXT_THEME[$('theme').dataset.theme] ?? 'system';
+  try { showTheme((await call('themeSet', wanted)).theme); }
   catch (error) {
     if (error.message !== 'STALE') say(errorText(error), true);
-    try { $('theme').value = (await call('theme')).theme; } catch { /* keep the shown choice */ }
+    try { showTheme((await call('theme')).theme); } catch { /* keep the shown choice */ }
   }
+});
+
+/* Wide view: the page takes the whole window width (kept in this browser profile). The history redraws its charts
+   on resize, so a resize event lets it lay them out for the new width. */
+const WIDE_KEY = 'tadomngr.wide';
+function showWide(wide) {
+  document.body.classList.toggle('wide', wide);
+  const button = $('wide');
+  button.setAttribute('aria-pressed', String(wide));
+  const label = wide ? 'Revenir à la largeur normale' : 'Occuper toute la largeur de la fenêtre';
+  button.setAttribute('aria-label', label);
+  button.dataset.tip = label;
+}
+showWide(localStorage.getItem(WIDE_KEY) === 'true');
+$('wide').addEventListener('click', () => {
+  const wide = !document.body.classList.contains('wide');
+  localStorage.setItem(WIDE_KEY, String(wide));
+  showWide(wide);
+  window.dispatchEvent(new Event('resize'));
 });
 
 /* About: name, version (from package.json, via the main process) and credit. Usable at any time. */

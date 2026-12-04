@@ -20,14 +20,14 @@ try {
     nodeAvailable: typeof require !== 'undefined' || typeof process !== 'undefined',
     status: await window.tado.status(),
     about: await window.tado.about(),
-    aboutButton: document.getElementById('about-open').textContent,
+    aboutButton: document.getElementById('about-open').getAttribute('aria-label'),
     localStatus: await window.tado.localStatus(),
     methods: [...document.querySelectorAll('input[name="method"]')].map(input => input.value),
     csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]').content,
     unauthorizedCommand: await window.tado.command(42, 'CLASSIC', 7, {action:'invalid'}),
     // Theme: "system" by default; forcing dark switches the page's prefers-color-scheme; an unknown value is refused.
     themeDefault: (await window.tado.theme()).value.theme,
-    themePicker: document.getElementById('theme').value,
+    themePicker: document.getElementById('theme').dataset.theme,
     themeDark: (await window.tado.themeSet('dark')).value.theme,
     darkPage: await new Promise(resolve => setTimeout(() => resolve(matchMedia('(prefers-color-scheme: dark)').matches
       && getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), 200)),
