@@ -16,6 +16,7 @@
   <img src="https://img.shields.io/badge/Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-007d70" alt="Linux, Windows, macOS">
   <img src="https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white" alt="Electron 45">
   <img src="https://img.shields.io/badge/interface-fran%C3%A7aise-2cc4ad" alt="Interface en français">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-1f6feb" alt="Licence GPL-3.0 ou ultérieure"></a>
 </p>
 
 <p align="center">
@@ -218,3 +219,11 @@ Le XAPK et le bundle propriétaire complet ne sont pas redistribués dans ce dé
 - `scripts/screenshots/` : captures du README, prises dans un vrai Electron sur des données inventées (aucun compte, aucun réseau).
 - `build/icon.svg` : icône de l’application ; `build/icon.png` (paquets) et `electron/icon.png` (fenêtres) en sont tirés.
 - `.github/workflows/test.yml` : syntaxe, couverture et audit en CI.
+
+## Licence
+
+Tado° Manager est un logiciel libre : vous pouvez le redistribuer et le modifier selon les termes de la [GNU General Public License](LICENSE) publiée par la Free Software Foundation, version 3 ou (à votre choix) toute version ultérieure. Toute version distribuée, modifiée ou non, doit rester sous cette licence, avec son code source.
+
+Il est distribué dans l’espoir d’être utile, mais **sans aucune garantie**, ni de qualité marchande ni d’adéquation à un usage particulier. Il pilote un chauffage : vérifiez l’état réel de votre installation avant de vous y fier. Les dépendances gardent leurs propres licences (MIT, ISC, BSD, Apache-2.0 ; MPL-2.0 pour `hap-controller`).
+
+Copyright © 2026 hansipie

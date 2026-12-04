@@ -3,6 +3,7 @@
   "version": "1.1.0",
   "private": true,
   "description": "Client Electron indépendant du protocole tado° classique et X",
+  "license": "GPL-3.0-or-later",
   "author": "hansipie",
   "homepage": "https://github.com/hansipie/TadoMngr",
   "repository": {
