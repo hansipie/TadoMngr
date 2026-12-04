@@ -38,7 +38,7 @@ try {
   assert.equal(result.aboutButton, 'À propos');
   assert.equal(result.about.value.name, 'Tado° Manager');
   assert.equal(result.about.value.credit, 'ansicode');
-  assert.equal(result.about.value.version, '1.0.0');
+  assert.equal(result.about.value.version, JSON.parse((await import('node:fs')).readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
   assert.equal(result.status.ok, true);
   assert.equal(result.status.value.connected, false);
   // Local (HomeKit) mode is listed second and answers without any network (read-only status).
