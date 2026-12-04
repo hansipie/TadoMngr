@@ -1,6 +1,8 @@
 /* Historique des sondes : une carte par pièce, axes temporels communs et curseur synchronisé.
    Aucune donnée réseau ici : tout passe par window.tado.history (dayReport côté processus principal). */
 // SVG_NS comes from app.js, loaded first: the page's scripts share one global scope, a second declaration would stop this one.
+// Series colours read on both themes. Neutral parts (grid, axis, cursor, background) carry a class instead: the
+// style sheet colours them per theme (a CSS rule wins over the SVG attribute).
 const COLORS = { temperature: '#257de0', target: '#f47230', humidity: '#00b894', heat: '#f47230',
   grid: '#e3eaea', axis: '#8a9b9c', text: '#4d6163' };
 const HEAT_OPACITY = [0, 0.3, 0.6, 1];
@@ -18,7 +20,7 @@ const WEATHER_NAMES = { CLOUDY: 'couvert', CLOUDY_MOSTLY: 'très nuageux', CLOUD
   DRIZZLE: 'bruine', FOGGY: 'brouillard', NIGHT_CLEAR: 'nuit claire', NIGHT_CLOUDY: 'nuit nuageuse', RAIN: 'pluie',
   SCATTERED_RAIN: 'averses', SCATTERED_RAIN_SNOW: 'averses de neige mêlée', SCATTERED_SNOW: 'averses de neige',
   SNOW: 'neige', SUN: 'ensoleillé', THUNDERSTORM: 'orage' };
-const OUTSIDE = '#4d6163', SUN = '#f2a600';
+const OUTSIDE = '#7b8e8f', SUN = '#f2a600';
 // Weather families: soft background + icon + label (colour is never the only cue). Text stays #233739.
 const WEATHER_FAMILIES = {
   sun: { label: 'ensoleillé', fill: '#fbe6a0' }, cloud: { label: 'nuageux', fill: '#dde4e8' },
@@ -127,19 +129,19 @@ function plot(parent, { width, height, x0, x1, y0, y1, yStep, unit, series, labe
   const x = t => MARGIN.left + ((t - x0) / (x1 - x0)) * pw;
   const y = v => MARGIN.top + (1 - (v - y0) / (y1 - y0)) * ph;
   for (let v = y0; v <= y1 + 1e-9; v += yStep) {
-    el('line', { x1: MARGIN.left, x2: MARGIN.left + pw, y1: y(v), y2: y(v), stroke: COLORS.grid }, svg);
+    el('line', { x1: MARGIN.left, x2: MARGIN.left + pw, y1: y(v), y2: y(v), stroke: COLORS.grid, class: 'grid' }, svg);
     el('text', { x: MARGIN.left - 8, y: y(v) + 4, 'text-anchor': 'end', class: 'tick' }, svg).textContent = fmt(v, yStep % 1 ? 1 : 0) + unit;
   }
   for (let t = x0, h = 0; t <= x1; t += 3 * 3600000, h += 3) {
-    el('line', { x1: x(t), x2: x(t), y1: MARGIN.top, y2: MARGIN.top + ph, stroke: COLORS.grid }, svg);
+    el('line', { x1: x(t), x2: x(t), y1: MARGIN.top, y2: MARGIN.top + ph, stroke: COLORS.grid, class: 'grid' }, svg);
     el('text', { x: x(t), y: height - 6, 'text-anchor': 'middle', class: 'tick' }, svg).textContent = pad2(new Date(t).getHours()) + 'h';
   }
-  el('line', { x1: MARGIN.left, x2: MARGIN.left + pw, y1: MARGIN.top + ph, y2: MARGIN.top + ph, stroke: COLORS.axis }, svg);
+  el('line', { x1: MARGIN.left, x2: MARGIN.left + pw, y1: MARGIN.top + ph, y2: MARGIN.top + ph, stroke: COLORS.axis, class: 'axis' }, svg);
   const clip = 'clip-' + Math.random().toString(36).slice(2), hatch = 'hatch-' + clip.slice(5);
   const defs = el('defs', {}, svg);
   el('rect', { x: MARGIN.left, y: 0, width: pw, height: MARGIN.top + ph + 1 }, el('clipPath', { id: clip }, defs));
   const pattern = el('pattern', { id: hatch, width: 6, height: 6, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' }, defs);
-  el('line', { x1: 0, y1: 0, x2: 0, y2: 6, stroke: '#b9c6c7', 'stroke-width': 2 }, pattern);
+  el('line', { x1: 0, y1: 0, x2: 0, y2: 6, stroke: '#b9c6c7', 'stroke-width': 2, class: 'hatch' }, pattern);
   // Periods without a connected probe: hatched, so a gap in the line is explained, not hidden.
   for (const s of shade) {
     const a = Math.max(x(s.from), MARGIN.left), b = Math.min(x(s.to), MARGIN.left + pw);
@@ -163,8 +165,8 @@ function plot(parent, { width, height, x0, x1, y0, y1, yStep, unit, series, labe
     el('circle', { cx: MARGIN.left + pw + 10, cy: l.y, r: 3.5, fill: l.color }, svg);
     el('text', { x: MARGIN.left + pw + 18, y: l.y + 4, class: 'direct' }, svg).textContent = l.text;
   }
-  const cursor = el('line', { y1: MARGIN.top, y2: MARGIN.top + ph, stroke: COLORS.axis, 'stroke-width': 1, visibility: 'hidden' }, svg);
-  const dots = series.map(s => el('circle', { r: 4.5, fill: s.color, stroke: '#fff', 'stroke-width': 2, visibility: 'hidden' }, svg));
+  const cursor = el('line', { y1: MARGIN.top, y2: MARGIN.top + ph, stroke: COLORS.axis, 'stroke-width': 1, visibility: 'hidden', class: 'axis' }, svg);
+  const dots = series.map(s => el('circle', { r: 4.5, fill: s.color, stroke: '#fff', 'stroke-width': 2, visibility: 'hidden', class: 'dot' }, svg));
   const hit = el('rect', { x: MARGIN.left, y: 0, width: pw, height, fill: 'transparent', class: 'hit' }, svg);
   hit.addEventListener('pointermove', e => {
     const r = svg.getBoundingClientRect();
@@ -191,7 +193,7 @@ function strip(parent, { width, x0, x1, label, blocks }) {
   const pw = width - MARGIN.left - MARGIN.right;
   const x = t => MARGIN.left + ((t - x0) / (x1 - x0)) * pw;
   el('text', { x: MARGIN.left - 8, y: 15, 'text-anchor': 'end', class: 'tick' }, svg).textContent = label;
-  el('rect', { x: MARGIN.left, y: 4, width: pw, height: 14, rx: 4, fill: '#f1f5f5' }, svg);
+  el('rect', { x: MARGIN.left, y: 4, width: pw, height: 14, rx: 4, fill: '#f1f5f5', class: 'track' }, svg);
   for (const blk of blocks) {
     const a = Math.max(x(blk.from), MARGIN.left), b = Math.min(x(blk.to), MARGIN.left + pw);
     if (b - a < 1) continue;
@@ -209,7 +211,7 @@ function strip(parent, { width, x0, x1, label, blocks }) {
       el('text', { x: mid, y: 15, 'text-anchor': 'middle', class: blk.dark ? 'inline dark' : 'inline' }, svg).textContent = blk.text;
     }
   }
-  const cursor = el('line', { y1: 2, y2: 20, stroke: COLORS.axis, visibility: 'hidden' }, svg);
+  const cursor = el('line', { y1: 2, y2: 20, stroke: COLORS.axis, visibility: 'hidden', class: 'axis' }, svg);
   hoverCharts.push(t => {
     const show = t !== null && t >= x0 && t <= x1;
     cursor.setAttribute('visibility', show ? 'visible' : 'hidden');

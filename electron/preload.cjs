@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('tado', Object.freeze({
   localStatus: () => invoke('localStatus'),
   live: homeId => invoke('live', homeId),
   about: () => invoke('about'),
+  theme: () => invoke('theme'),
+  themeSet: theme => invoke('themeSet', theme),
   localDiscover: () => invoke('localDiscover'),
   localPair: (target, pin) => invoke('localPair', target, pin),
   localStart: () => invoke('localStart'),

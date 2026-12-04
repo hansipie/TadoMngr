@@ -348,13 +348,9 @@ function paintCard(card, room) {
   const off = room.power === 'OFF';
   card.classList.toggle('off', off);
   const tone = off ? null : toneOf(room.current);
-  for (const [name, value] of tone ? [
-    ['--tint', `rgb(${mixRgb([255, 255, 255], tone, .13)})`],
-    ['--edge', `rgb(${mixRgb([255, 255, 255], tone, .42)})`],
-    // Darkened towards the text colour: the reading stays readable on the tint.
-    ['--ink', `rgb(${mixRgb(tone, [35, 55, 57], .3)})`]] : [['--tint'], ['--edge'], ['--ink']]) {
-    if (value) card.style.setProperty(name, value); else card.style.removeProperty(name);
-  }
+  // Only the tone is set here: the tint, border and ink are mixed from it in the style sheet, per theme.
+  if (tone) card.style.setProperty('--tone', `rgb(${tone})`); else card.style.removeProperty('--tone');
+  card.classList.toggle('toned', !!tone);
 }
 
 // The front's state fields, updated in place (live values, acknowledged command).
@@ -443,7 +439,7 @@ function createKnob({ min, max, step, value, label, onEnter }) {
     knob.classList.toggle('off', off);
     const tone = toneOf(current);
     // OFF: the pointer and its notch turn grey, like the card of a room switched off.
-    if (off) knob.style.setProperty('--knob-tone', '#566364');
+    if (off) knob.style.setProperty('--knob-tone', 'var(--knob-off)');
     else if (tone) knob.style.setProperty('--knob-tone', `rgb(${tone})`);
     pointer.setAttribute('transform', `rotate(${off ? KNOB_OFF : KNOB_MIN + ratio * (KNOB_MAX - KNOB_MIN)} 60 60)`);
     number.textContent = off ? 'OFF' : numeric(current);
@@ -1328,6 +1324,20 @@ function finish() {
 $('reconcile-done').addEventListener('click', () => run(async () => {
   await call('reconcileDone'); $('reconcile').hidden = true; say('Réconciliation terminée.');
 }));
+
+/* Theme: system, light or dark, kept by the main process. Usable at any time, even during an operation. The page
+   itself follows prefers-color-scheme, which the main process sets from this choice. */
+(async () => {
+  try { $('theme').value = (await call('theme')).theme; } catch { /* "Système" stays selected */ }
+})();
+$('theme').addEventListener('change', async () => {
+  const wanted = $('theme').value;
+  try { $('theme').value = (await call('themeSet', wanted)).theme; }
+  catch (error) {
+    if (error.message !== 'STALE') say(errorText(error), true);
+    try { $('theme').value = (await call('theme')).theme; } catch { /* keep the shown choice */ }
+  }
+});
 
 /* About: name, version (from package.json, via the main process) and credit. Usable at any time. */
 $('about-open').addEventListener('click', async () => {
