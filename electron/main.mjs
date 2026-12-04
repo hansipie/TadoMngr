@@ -19,11 +19,11 @@ import { Failover } from '../src/failover.mjs';
 import { LocalPeriod, Monitor, tlsProbe } from '../src/connectivity.mjs';
 import { LocalHistory } from '../src/local-history.mjs';
 import { LiveFeed } from '../src/live.mjs';
-import { reportDate } from '../src/client.mjs';
+import { localDate, reportDate } from '../src/client.mjs';
 import { Autostart, HIDDEN_FLAG, trayBitmap } from '../src/background.mjs';
 import { LEGACY, migrateLegacy } from '../src/migration.mjs';
 import { ThemeFile, validTheme } from '../src/theme.mjs';
-import { DASHBOARD_FLAG, SETTLE_MS, summary } from '../src/dashboard.mjs';
+import { CURVE_HOURS, DASHBOARD_FLAG, SETTLE_MS, curves, summary } from '../src/dashboard.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const ui = pathToFileURL(path.join(directory, '../renderer/index.html')).href;
@@ -111,6 +111,7 @@ function pairing() {
     // A notice without data: the page asks for the values it shows (closed IPC list).
     live.on('update', () => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tadomngr-event', 'live');
+      recordLive();
       dashboardChanged();
     });
   }
@@ -184,7 +185,40 @@ function keepReading(homeId, generation, rooms) {
   reading = { homeId, generation, name, mode: failover.mode, at: Date.now(), rooms: structuredClone(rooms) };
   dashboardChanged();
 }
-function forgetReading() { reading = null; settle.clear(); dashboardChanged(); }
+function forgetReading() { reading = null; todayReport = null; settle.clear(); dashboardChanged(); }
+/* Curves for the dashboard, without any request. The bridge's values are recorded in the local history in cloud mode
+   too (in local mode the autopilot records them, with its flags): the same file the local "Historique" reads. Today's
+   tado° report is kept when the main window loads it, for a home without a bridge. */
+let todayReport = null, prunedOn = null, drawnCache = null;
+function recordLive() {
+  if (failover.mode !== 'cloud' || reading?.generation !== 'CLASSIC' || !localHistory) return;
+  const { source, rooms } = liveRooms(reading.homeId);
+  if (!source || !rooms.length) return;
+  void localHistory.record(reading.homeId, rooms).catch(() => {});
+  // Old days are removed once a day (in local mode, the autopilot does it when it starts).
+  const today = localDate(new Date());
+  if (prunedOn !== today) { prunedOn = today; void localHistory.prune().catch(() => {}); }
+}
+function keepReport(homeId, generation, date, rooms) {
+  if (failover.mode !== 'cloud' || !Array.isArray(rooms) || date !== localDate(new Date())) return;
+  todayReport = { homeId, generation, date, rooms, at: Date.now() };
+  drawnCache = null;
+}
+// The files are read again at most once a minute, or when the reading or today's report changes.
+async function dashboardCurves() {
+  const key = `${reading.homeId}:${reading.at}:${todayReport?.date ?? ''}:${todayReport?.rooms.length ?? 0}`;
+  if (drawnCache?.key === key && Date.now() - drawnCache.at < 60000) return drawnCache.value;
+  const to = Date.now(), from = to - CURVE_HOURS * 3600000;
+  const days = [...new Set([localDate(new Date(from)), localDate(new Date(to))])];
+  let local = [];
+  try { pairing(); local = await Promise.all(days.map(day => localHistory.day(reading.homeId, day, reading.rooms))); }
+  catch { /* no recorded history */ }
+  const cloud = todayReport?.homeId === reading.homeId && todayReport.generation === reading.generation
+    && todayReport.date === localDate(new Date(to)) ? todayReport.rooms : [];
+  const value = { curveMap: curves({ rooms: reading.rooms, local, cloud, from, to }), span: { from, to } };
+  drawnCache = { key, at: to, value };
+  return value;
+}
 // After a command, the bridge's power and setpoint are held back for a while, as in the main window.
 function settled(action, args, value) {
   if (value?.cancelled) return;
@@ -192,10 +226,11 @@ function settled(action, args, value) {
   if (action === 'command') settle.set(`${args[0]}:${args[2]}`, until);
   else if (reading?.homeId === args[0]) for (const room of reading.rooms) settle.set(`${args[0]}:${room.id}`, until);
 }
-function dashboardSummary() {
+async function dashboardSummary() {
   const live = reading?.generation === 'CLASSIC' ? liveRooms(reading.homeId) : null;
+  const drawn = reading ? await dashboardCurves() : {};
   return summary({ reading, live, mode: failover.mode, outage: failover.outage, status: trayState().text,
-    quota: quota.status(), settle });
+    quota: quota.status(), settle, ...drawn });
 }
 // A notice without data, like the main window's: the dashboard asks for its summary again.
 function dashboardChanged() {
@@ -896,6 +931,7 @@ ipcMain.handle('tadomngr', async (event, action, ...args) => {
     const value = await dispatch(action, args);
     // What the dashboard shows: the rooms just read, and the commands just sent.
     if (action === 'snapshot') keepReading(args[0], args[1], value);
+    if (action === 'history') keepReport(args[0], args[1], args[2], value);
     if (action === 'command' || action === 'homeAction') settled(action, args, value);
     // The quota figure may have moved with any call.
     dashboardChanged();
@@ -921,7 +957,7 @@ ipcMain.handle('tadomngr-dashboard', async (event, action) => {
   if (event.sender !== dashboardWindow.webContents
     || event.senderFrame !== dashboardWindow.webContents.mainFrame
     || event.senderFrame.url !== dashboardUi) throw new Error('Forbidden sender');
-  if (action === 'summary') return { ok: true, value: dashboardSummary() };
+  if (action === 'summary') return { ok: true, value: await dashboardSummary() };
   if (action === 'open') { showWindow(); return { ok: true, value: true }; }
   return { ok: false, error: { code: 'INVALID_ACTION' } };
 });

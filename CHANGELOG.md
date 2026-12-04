@@ -7,7 +7,7 @@ Les changements notables de Tado° Manager sont notés ici. Le format suit [Keep
 ### Ajouté
 
 - Mode sombre. Le menu *Thème*, dans l’en-tête, choisit l’apparence : *Système* (par défaut, suit le mode clair ou sombre du système), *Clair* ou *Sombre*. Le choix est gardé d’une session à l’autre et s’applique aussi aux boîtes de dialogue natives. Les cartes des pièces, le potentiomètre, les graphiques de l’historique et le quota restent lisibles dans les deux thèmes ([#7](https://github.com/hansipie/TadoMngr/issues/7)).
-- Dashboard : une fenêtre compacte de synthèse, ouverte depuis le menu de l’icône de notification ou avec l’option `--dashboard`. Elle montre le mode, la présence, l’état de chaque pièce (température, consigne, humidité, chauffe), les alertes (pièce hors ligne, pile faible, quota bas) et le quota restant, sans aucune requête à tado° ([#6](https://github.com/hansipie/TadoMngr/issues/6)).
+- Dashboard : une fenêtre compacte de synthèse, ouverte depuis le menu de l’icône de notification ou avec l’option `--dashboard`. Elle montre le mode, la présence, l’état de chaque pièce (température, consigne, humidité, chauffe) avec la courbe des 12 dernières heures et les périodes de chauffe, les alertes (pièce hors ligne, pile faible, quota bas) et le quota restant, sans aucune requête à tado° ([#6](https://github.com/hansipie/TadoMngr/issues/6)).
 
 ### Corrigé
 
@@ -17,6 +17,7 @@ Les changements notables de Tado° Manager sont notés ici. Le format suit [Keep
 
 ### Modifié
 
+- Avec un bridge appairé, les valeurs du bridge sont aussi enregistrées dans l’historique local en mode cloud (et plus seulement en mode local) : c’est la source des courbes du Dashboard.
 - Le bandeau d’accueil « Un intérieur à la bonne température. » est retiré de la page principale. Sa phrase de présentation est déplacée dans *À propos*.
 
 ## [1.0.0] - 2026-12-04

@@ -3,7 +3,8 @@ import path from 'node:path';
 import { ProtocolError } from './transport.mjs';
 import { localDate } from './client.mjs';
 
-/* Local history: what the bridge reported while Tado° Manager was in local mode, one file per home and day.
+/* Local history: what the bridge reported, one file per home and day. Written by the autopilot in local mode, and from
+   the real-time feed in cloud mode (for the dashboard's curves; the cloud "Historique" still reads tado°'s reports).
    Read back in the same shape as a tado° dayReport, so the "Historique" view works without internet.
    A sample is written when something changed, or every 5 minutes otherwise. */
 
