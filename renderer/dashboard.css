@@ -1,0 +1,37 @@
+/* Dashboard window: compact, read-only. Colours come from the variables of style.css, so it follows the theme. */
+body.dashboard header { padding: 16px 20px; gap: 12px; }
+body.dashboard .brand { font-size: 22px; letter-spacing: -.5px; }
+body.dashboard main { padding: 16px 20px 20px; display: grid; gap: 12px; }
+body.dashboard main > p { margin: 0; }
+.dash-status { font-weight: 600; font-size: 13px; padding: 7px 12px; border-radius: 10px; background: var(--neutral-bg-2); color: var(--muted-2); }
+.dash-status[data-tone="cloud"] { background: var(--badge-bg); color: var(--accent-ink); }
+.dash-status[data-tone="local"] { background: var(--warn-bg); color: var(--warn-ink); }
+.dash-presence { font-size: 13px; color: var(--muted-2); }
+.dash-presence[data-tone="away"] { color: var(--amber-ink); font-weight: 600; }
+.dash-empty { color: var(--muted); line-height: 1.5; }
+.dash-rooms { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
+.dash-rooms:empty { display: none; }
+/* Two lines per room: the name and its state, then the reading, the setpoint and the humidity. */
+.dash-room { display: grid; grid-template-columns: 5.6em 6em minmax(0, 1fr) auto;
+  grid-template-areas: "name name name state" "temp target humidity humidity";
+  align-items: baseline; gap: 2px 12px; padding: 9px 14px; border-top: 1px solid var(--divider-soft); font-variant-numeric: tabular-nums; }
+.dash-name { grid-area: name; }
+.dash-state { grid-area: state; }
+.dash-temp { grid-area: temp; }
+.dash-target { grid-area: target; }
+.dash-humidity { grid-area: humidity; }
+.dash-room:first-child { border-top: 0; }
+.dash-name { font-weight: 600; overflow-wrap: anywhere; }
+.dash-temp { font-size: 18px; font-weight: 400; }
+.dash-target, .dash-humidity { font-size: 13px; color: var(--muted); }
+.dash-humidity { text-align: right; }
+.dash-state { justify-self: end; font-size: 11px; font-weight: 600; color: var(--muted); }
+.dash-state[data-tone="heat"] { color: var(--boost-ink); background: var(--heat-1); border-radius: 999px; padding: 1px 8px; }
+.dash-room.off .dash-temp, .dash-room.off .dash-name { color: var(--off-ink); }
+.dash-room.offline { color: var(--muted); }
+.dash-room.offline .dash-state { color: var(--warn-ink); }
+.dash-alerts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.dash-alerts li { background: var(--warn-bg); color: var(--warn-ink); border-radius: 10px; padding: 7px 12px; font-size: 13px; font-weight: 600; }
+.dash-quota { font-size: 13px; color: var(--muted-2); }
+.dash-age { font-size: 12px; color: var(--muted); line-height: 1.5; }
+#dash-open { justify-self: end; }

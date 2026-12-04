@@ -76,7 +76,39 @@ try {
   assert.equal(prefs.webSecurity, true);
   const external = await win.webContents.executeJavaScript("window.open('https://unused.invalid') === null");
   assert.equal(external, true);
-  console.log('SMOKE_OK: real Electron window, sandbox, preload, IPC, CSP, popup blocking and theme.');
+  // Dashboard (tray menu, or a second launch with --dashboard): its own window and its own read-only bridge.
+  assert.equal(await win.webContents.executeJavaScript('typeof window.dashboard'), 'undefined');
+  app.emit('second-instance', {}, [process.execPath, '--dashboard'], process.cwd());
+  let board;
+  while (!(board = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/renderer/dashboard.html')))) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  if (board.webContents.isLoading()) await new Promise(resolve => board.webContents.once('did-finish-load', resolve));
+  const dash = await board.webContents.executeJavaScript(`(async () => {
+    const summary = await window.dashboard.summary();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    return { bridge: Object.keys(window.dashboard).sort(), tado: typeof window.tado, nodeAvailable: typeof require !== 'undefined',
+      summary, status: document.getElementById('dash-status').textContent, empty: !document.getElementById('dash-empty').hidden,
+      rooms: document.querySelectorAll('.dash-room').length, popup: window.open('https://unused.invalid') === null };
+  })()`);
+  assert.deepEqual(dash.bridge, ['onUpdate', 'openApp', 'summary']);
+  assert.equal(dash.tado, 'undefined');
+  assert.equal(dash.nodeAvailable, false);
+  assert.equal(dash.summary.ok, true);
+  assert.equal(dash.summary.value.ready, false);
+  assert.equal(dash.status, 'Non connecté · surveillance de la connexion');
+  assert.equal(dash.empty, true);
+  assert.equal(dash.rooms, 0);
+  assert.equal(dash.popup, true);
+  const boardPrefs = board.webContents.getLastWebPreferences();
+  assert.equal(boardPrefs.sandbox, true);
+  assert.equal(boardPrefs.contextIsolation, true);
+  assert.equal(boardPrefs.nodeIntegration, false);
+  // A second request shows the same window, never a second one.
+  app.emit('second-instance', {}, [process.execPath, '--dashboard'], process.cwd());
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(BrowserWindow.getAllWindows().filter(w => w.webContents.getURL().endsWith('/renderer/dashboard.html')).length, 1);
+  console.log('SMOKE_OK: real Electron window, sandbox, preload, IPC, CSP, popup blocking, theme and dashboard.');
   app.exit(0);
 } catch (error) {
   console.error(error);

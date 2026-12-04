@@ -7,6 +7,7 @@ Les changements notables de Tado° Manager sont notés ici. Le format suit [Keep
 ### Ajouté
 
 - Mode sombre. Le menu *Thème*, dans l’en-tête, choisit l’apparence : *Système* (par défaut, suit le mode clair ou sombre du système), *Clair* ou *Sombre*. Le choix est gardé d’une session à l’autre et s’applique aussi aux boîtes de dialogue natives. Les cartes des pièces, le potentiomètre, les graphiques de l’historique et le quota restent lisibles dans les deux thèmes ([#7](https://github.com/hansipie/TadoMngr/issues/7)).
+- Dashboard : une fenêtre compacte de synthèse, ouverte depuis le menu de l’icône de notification ou avec l’option `--dashboard`. Elle montre le mode, la présence, l’état de chaque pièce (température, consigne, humidité, chauffe), les alertes (pièce hors ligne, pile faible, quota bas) et le quota restant, sans aucune requête à tado° ([#6](https://github.com/hansipie/TadoMngr/issues/6)).
 
 ### Corrigé
 
