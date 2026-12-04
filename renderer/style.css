@@ -57,6 +57,8 @@ header p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
 header .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 8px; }
 main { max-width: 1240px; margin: auto; padding: 30px 5%; }
 h1.brand { margin: 0; }
+.brand-block { display: flex; align-items: center; gap: 14px; }
+.brand-icon { width: 52px; height: 52px; flex: none; }
 footer, #updated { color: var(--muted); }
 button, select, input { font: inherit; border-radius: 9px; border: 1px solid var(--border-strong); padding: 10px 12px; background: var(--raised); color: var(--fg); }
 button { cursor: pointer; font-weight: 600; }
@@ -355,6 +357,11 @@ body:has(#statusbar:not([hidden])) main { padding-bottom: 70px; }
 .statusbar #updated { margin-left: auto; font-variant-numeric: tabular-nums; }
 /* About */
 button.link { border-color: transparent; background: transparent; color: var(--muted-2); }
+/* The About button sits in the bottom right corner of the window, over the status bar's right end when it shows. */
+#about-open { position: fixed; right: 16px; bottom: 16px; z-index: 11; width: 32px; height: 32px; padding: 0; border-radius: 50%;
+  border-color: var(--border); background: var(--surface); font-weight: 700; font-size: 16px; line-height: 1; display: inline-grid; place-items: center; }
+body:has(#statusbar:not([hidden])) #about-open { bottom: 7px; }
+.statusbar { padding-right: max(64px, 5%, calc((100% - 1240px) / 2 + 5%)); }
 #about { border: 1px solid var(--border); border-radius: 14px; padding: 24px 28px; min-width: 300px; text-align: center;
   color: var(--fg); background: var(--surface); }
 #about::backdrop { background: var(--backdrop); }

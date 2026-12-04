@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Tado° Manager: a thermostat dial (the tray icon's ring) with its setpoint arc, around a heated home. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2cc4ad"/>
+      <stop offset="1" stop-color="#007d70"/>
+    </linearGradient>
+    <linearGradient id="warm" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffc861"/>
+      <stop offset="1" stop-color="#ff6a3d"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <path d="M 321.08 702.92 A 270 270 0 1 1 702.92 702.92" fill="none" stroke="#ffffff" stroke-opacity="0.28"
+        stroke-width="64" stroke-linecap="round"/>
+  <path d="M 321.08 702.92 A 270 270 0 1 1 733.18 357.13" fill="none" stroke="url(#warm)"
+        stroke-width="64" stroke-linecap="round"/>
+  <circle cx="733.18" cy="357.13" r="46" fill="#ffffff"/>
+  <polygon points="512,402 626,500 598,500 598,626 426,626 426,500 398,500" fill="#ffffff" stroke="#ffffff"
+           stroke-width="30" stroke-linejoin="round"/>
+  <path d="M 512 520 C 540 550 552 568 552 590 A 40 40 0 0 1 472 590 C 472 568 486 552 496 534
+           C 501 552 508 558 514 561 C 520 548 519 534 512 520 Z" fill="url(#warm)"/>
+</svg>
