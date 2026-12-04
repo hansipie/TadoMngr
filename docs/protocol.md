@@ -1,52 +1,52 @@
-# Protocole tado° — reconstruction à partir de la version 10.12.0
+# tado° protocol — reconstruction from version 10.12.0
 
-## 1. Portée et niveau de preuve
+## 1. Scope and level of evidence
 
-Cette documentation décrit les échanges identifiés dans **l’application web embarquée** de l’APK tado°, pas une API officiellement garantie. L’interface Electron est une implémentation indépendante. Le code Android natif et la liaison radio avec les thermostats ne sont pas reproduits : Tado° Manager communique avec le cloud tado° en HTTPS.
+This documentation describes the exchanges identified in the **embedded web application** of the tado° APK, not an officially guaranteed API. The Electron interface is an independent implementation. The native Android code and the radio link with the thermostats are not reproduced: Tado° Manager talks to the tado° cloud over HTTPS.
 
-| Élément | Identification |
+| Item | Identification |
 | --- | --- |
-| Fichier fourni | `tado°_10.12.0_APKPure.xapk` |
-| Package et version déclarés dans `manifest.json` | `com.tado`, `10.12.0`, code `1601012001` |
-| SHA-256 du XAPK | `9356bb7415f459a147797bd5a800d38d71773a4dbccaa09b9474ca466e80f292` |
-| APK de base | `com.tado.apk` |
-| SHA-256 de l’APK de base | `65abef3439c2a1d15790aff8f6894bdf41e97201385604f8ecd9e8d8d1243717` |
-| Configuration analysée | `assets/www/en/configs/prod/config.js` |
-| Bundle analysé | `assets/www/en/main-SMF5CJRG.js` |
+| File provided | `tado°_10.12.0_APKPure.xapk` |
+| Package and version declared in `manifest.json` | `com.tado`, `10.12.0`, code `1601012001` |
+| SHA-256 of the XAPK | `9356bb7415f459a147797bd5a800d38d71773a4dbccaa09b9474ca466e80f292` |
+| Base APK | `com.tado.apk` |
+| SHA-256 of the base APK | `65abef3439c2a1d15790aff8f6894bdf41e97201385604f8ecd9e8d8d1243717` |
+| Configuration analysed | `assets/www/en/configs/prod/config.js` |
+| Bundle analysed | `assets/www/en/main-SMF5CJRG.js` |
 
-**Observé statiquement :** paramètres OAuth, construction des URLs, méthodes HTTP, transformation des consignes, distinction classique/X, récupération des maisons dans le jeton.
+**Observed statically:** OAuth parameters, URL construction, HTTP methods, setpoint transformation, classic/X distinction, retrieval of the homes from the token.
 
-**Adapté ou déduit :** accès direct à `hops.tado.com` à partir du préfixe proxy `/api/hops.tado.com`, interception du callback OAuth dans une fenêtre Electron, choix de sécurité et de reprise sur erreur.
+**Adapted or inferred:** direct access to `hops.tado.com` from the proxy prefix `/api/hops.tado.com`, interception of the OAuth callback in an Electron window, security and error-recovery choices.
 
-**Non validé en conditions réelles :** acceptation du client OAuth dans Electron, éventuelles restrictions de navigateur, accessibilité des services directs, schémas complets des réponses, quotas effectifs et application physique des consignes. Aucune connexion à un compte, capture de trafic ou commande réelle n’a été effectuée. Les réponses des tests sont synthétiques.
+**Not validated in real conditions:** acceptance of the OAuth client in Electron, possible browser restrictions, reachability of the direct services, complete response schemas, actual quotas and physical application of setpoints. No account sign-in, traffic capture or real command was performed. The test responses are synthetic.
 
 ### Provenance
 
-Le XAPK, puis l’APK de base, ont été extraits, et les deux sources JavaScript sélectionnées analysées statiquement, sans exécution du bundle.
+The XAPK, then the base APK, were extracted, and the two selected JavaScript sources were analysed statically, without running the bundle.
 
-L’analyse est **partielle** : 512 fichiers non sélectionnés, plafond de 4 000 nœuds sémantiques par fichier. Une tentative de trace de l’URL token n’a trouvé aucun nœud dans ce graphe partiel ; ce résultat n’est pas utilisé comme preuve d’absence. Aucune décompilation du code Android natif n’est revendiquée.
+The analysis is **partial**: 512 files not selected, a cap of 4,000 semantic nodes per file. An attempt to trace the token URL found no node in this partial graph; this result is not used as evidence of absence. No decompilation of the native Android code is claimed.
 
-Les extraits ciblés ont ensuite été relevés séparément dans le texte extrait, sans exécution, avec Python. Ces extraits du code de l’application officielle **ne sont pas versionnés** : `scripts/extract-evidence.py` les régénère en local dans `docs/evidence/source-excerpts.json` (ignoré par git), avec leurs positions, leurs sources et leurs empreintes. Les empreintes SHA-256 du XAPK, de l’APK et des deux sources analysées sont conservées dans [`../test/fixtures/contracts.json`](../test/fixtures/contracts.json) (`provenance`) ; quand le fichier local existe, les tests vérifient qu’il correspond. Les positions sont des indices de caractères Unicode Python, pas des offsets DEX ou des adresses natives.
+The targeted excerpts were then collected separately from the extracted text, without execution, with Python. These excerpts of the official app's code **are not versioned**: `scripts/extract-evidence.py` regenerates them locally in `docs/evidence/source-excerpts.json` (ignored by git), with their positions, sources and fingerprints. The SHA-256 fingerprints of the XAPK, the APK and the two analysed sources are kept in [`../test/fixtures/contracts.json`](../test/fixtures/contracts.json) (`provenance`); when the local file exists, the tests check that it matches. Positions are Python Unicode character indices, not DEX offsets or native addresses.
 
-Reproduction des extraits depuis le même XAPK :
+Reproducing the excerpts from the same XAPK:
 
 ```bash
-python3 scripts/extract-evidence.py '/chemin/tado°_10.12.0_APKPure.xapk'
+python3 scripts/extract-evidence.py '/path/to/tado°_10.12.0_APKPure.xapk'
 ```
 
-Le script refuse une autre empreinte : une nouvelle version exige une nouvelle analyse, pas une mise à jour automatique des attentes des tests.
+The script refuses any other fingerprint: a new version requires a new analysis, not an automatic update of the tests' expectations.
 
-## 2. Transport et séparation des services
+## 2. Transport and separation of services
 
-| Service | Configuration embarquée | URL utilisée par Tado° Manager |
+| Service | Embedded configuration | URL used by Tado° Manager |
 | --- | --- | --- |
-| OAuth | `https://login.tado.com` | Même domaine |
-| API classique | `/api/my.tado.com/api` et `https://my.tado.com/api` | `https://my.tado.com/api/v2` |
-| API tado° X | `/api/hops.tado.com` | `https://hops.tado.com` (accès direct déduit) |
+| OAuth | `https://login.tado.com` | Same domain |
+| Classic API | `/api/my.tado.com/api` and `https://my.tado.com/api` | `https://my.tado.com/api/v2` |
+| tado° X API | `/api/hops.tado.com` | `https://hops.tado.com` (direct access inferred) |
 
-Le bundle contient aussi des endpoints GraphQL et des services utilisateurs, énergie et diagnostic. Ils ne sont pas nécessaires au périmètre chauffage implémenté et ne sont pas reproduits.
+The bundle also contains GraphQL endpoints and user, energy and diagnostic services. They are not needed for the heating scope implemented and are not reproduced.
 
-Les appels métier utilisent :
+Business calls use:
 
 ```http
 Accept: application/json
@@ -54,65 +54,65 @@ Authorization: Bearer <access_token>
 Content-Type: application/json
 ```
 
-`Content-Type` est envoyé uniquement lorsqu’un corps JSON est présent. Les appels OAuth sont encodés en `application/x-www-form-urlencoded`, pas en JSON. Le bundle ajoute un en-tête de télémétrie `X-Amzn-Trace-Id: tado=webapp-3926` ou `webview-3926` ; Tado° Manager l’omet volontairement pour ne pas se présenter comme le client officiel. Son éventuelle nécessité côté serveur n’est pas établie.
+`Content-Type` is only sent when a JSON body is present. OAuth calls are encoded as `application/x-www-form-urlencoded`, not JSON. The bundle adds a telemetry header `X-Amzn-Trace-Id: tado=webapp-3926` or `webview-3926`; Tado° Manager deliberately leaves it out so as not to present itself as the official client. Whether the server needs it is not established.
 
-Tado° Manager effectue les requêtes dans le processus principal Electron, pas dans le renderer. TLS reste vérifié ; les redirections des requêtes API sont refusées. Aucun proxy configurable ni URL arbitraire n’est exposé par IPC.
+Tado° Manager makes the requests in the Electron main process, not in the renderer. TLS stays verified; redirects of API requests are refused. No configurable proxy or arbitrary URL is exposed over IPC.
 
-## 3. Authentification : deux modes, code d’appareil par défaut
+## 3. Authentication: two modes, device code by default
 
-Tado° Manager propose deux modes de connexion. L’utilisateur choisit sur l’écran d’accueil ; seul ce choix est mémorisé localement (`localStorage`), jamais un jeton.
+Tado° Manager offers two sign-in modes. The user chooses on the welcome screen; only this choice is remembered locally (`localStorage`), never a token.
 
-### 3.1 Code d’appareil (par défaut, recommandé)
+### 3.1 Device code (default, recommended)
 
-Source : **documentation publique tado°**, pas l’APK — [How do I authenticate to access the REST API?](https://help.tado.com/en/articles/8565472-how-do-i-authenticate-to-access-the-rest-api) (4 mars 2025), destinée aux « amateurs et projets open source ». Flux OAuth 2.0 Device Authorization Grant (RFC 8628).
+Source: **public tado° documentation**, not the APK — [How do I authenticate to access the REST API?](https://help.tado.com/en/articles/8565472-how-do-i-authenticate-to-access-the-rest-api) (4 March 2025), intended for “hobbyists and open-source projects”. OAuth 2.0 Device Authorization Grant flow (RFC 8628).
 
-| Paramètre | Valeur |
+| Parameter | Value |
 | --- | --- |
-| `client_id` public tiers | `1bb50063-6b0c-4d11-bd99-387f4a91cc46` |
-| Démarrage | `POST https://login.tado.com/oauth2/device_authorize?client_id=…&scope=offline_access` |
-| Page de validation | `https://login.tado.com/oauth2/device?user_code=<code>` |
-| Interrogation | `POST https://login.tado.com/oauth2/token`, `grant_type=urn:ietf:params:oauth:grant-type:device_code` |
-| Renouvellement | même endpoint, `grant_type=refresh_token`, **avec le même `client_id`** |
+| Public third-party `client_id` | `1bb50063-6b0c-4d11-bd99-387f4a91cc46` |
+| Start | `POST https://login.tado.com/oauth2/device_authorize?client_id=…&scope=offline_access` |
+| Verification page | `https://login.tado.com/oauth2/device?user_code=<code>` |
+| Polling | `POST https://login.tado.com/oauth2/token`, `grant_type=urn:ietf:params:oauth:grant-type:device_code` |
+| Refresh | same endpoint, `grant_type=refresh_token`, **with the same `client_id`** |
 
-Déroulé dans Tado° Manager :
+Flow in Tado° Manager:
 
-1. Le processus principal demande un code. La réponse est validée : `device_code` non vide, `user_code` court et alphanumérique, `expires_in` positif (plafonné à 30 min), et `verification_uri_complete` qui doit être exactement la page `login.tado.com/oauth2/device` avec le même `user_code`. Sinon : `INVALID_DEVICE_RESPONSE`.
-2. Le `device_code` reste en mémoire dans le processus principal ; l’interface ne reçoit que le code court, la page de validation et la durée.
-3. Une fenêtre isolée (partition jetable, HTTPS seulement) s’ouvre sur la page de validation, **reconstruite à partir de l’adresse fixe** et non reprise de la réponse. L’utilisateur peut aussi valider depuis un autre navigateur ; fermer la fenêtre n’annule donc pas.
-4. Interrogation toutes les `interval` secondes (5 par défaut, bornée entre 5 et 60). `authorization_pending` : on continue ; `slow_down` ou HTTP 429 : +5 s ; `access_denied` : `LOGIN_DENIED` ; `expired_token` ou délai écoulé : `LOGIN_TIMEOUT`. La déconnexion (bouton « Annuler la connexion ») arrête l’interrogation sans nouvelle requête.
+1. The main process requests a code. The response is validated: non-empty `device_code`, short alphanumeric `user_code`, positive `expires_in` (capped at 30 min), and `verification_uri_complete`, which must be exactly the `login.tado.com/oauth2/device` page with the same `user_code`. Otherwise: `INVALID_DEVICE_RESPONSE`.
+2. The `device_code` stays in memory in the main process; the interface only receives the short code, the verification page and the duration.
+3. An isolated window (throwaway partition, HTTPS only) opens on the verification page, **rebuilt from the fixed address** rather than taken from the response. The user can also confirm from another browser; closing the window therefore does not cancel.
+4. Polling every `interval` seconds (5 by default, bounded between 5 and 60). `authorization_pending`: keep going; `slow_down` or HTTP 429: +5 s; `access_denied`: `LOGIN_DENIED`; `expired_token` or time elapsed: `LOGIN_TIMEOUT`. Signing out (the “Cancel sign-in” button) stops polling without any further request.
 
-Choix d’encodage : le démarrage suit la documentation tado° (paramètres dans l’URL du POST). Les échanges au token endpoint sont envoyés en `application/x-www-form-urlencoded`, comme le fait l’application officielle pour ce même endpoint, afin de ne jamais placer de jeton de renouvellement dans une URL. **Non validé sur un compte réel.**
+Encoding choice: the start follows the tado° documentation (parameters in the POST URL). Exchanges with the token endpoint are sent as `application/x-www-form-urlencoded`, as the official app does for that same endpoint, so that a refresh token is never placed in a URL. **Not validated on a real account.**
 
-Seuls les codes d’erreur OAuth standard (RFC 6749 §5.2, RFC 8628 §3.5) sont extraits d’un corps d’erreur, d’après une liste fermée ; le reste du corps n’est jamais lu ni transmis.
+Only standard OAuth error codes (RFC 6749 §5.2, RFC 8628 §3.5) are extracted from an error body, against a closed list; the rest of the body is never read or passed on.
 
-D’après la documentation tado°, le jeton de renouvellement est à usage unique (rotation) et valable 30 jours au plus. La durée du jeton d’accès est incohérente dans l’article (« 10 minutes » dans le texte, `expires_in: 3599` dans l’exemple) ; Tado° Manager se fie à `expires_in`.
+According to the tado° documentation, the refresh token is single-use (rotation) and valid for at most 30 days. The access token lifetime is inconsistent in the article (“10 minutes” in the text, `expires_in: 3599` in the example); Tado° Manager relies on `expires_in`.
 
-### 3.2 Connexion web (déconseillée) : OAuth 2 avec PKCE
+### 3.2 Web sign-in (not recommended): OAuth 2 with PKCE
 
-Ce mode réutilise l’identifiant de l’application web officielle de tado° et intercepte sa redirection vers `app.tado.com`. Il n’est pas prévu pour les applications tierces et peut cesser de fonctionner sans préavis. Il reste disponible uniquement par choix explicite.
+This mode reuses the identifier of tado°'s official web app and intercepts its redirect to `app.tado.com`. It is not intended for third-party apps and may stop working without notice. It remains available only by explicit choice.
 
-Source : extraits `endpoints` et `pkce`.
+Source: `endpoints` and `pkce` excerpts.
 
-| Paramètre | Valeur |
+| Parameter | Value |
 | --- | --- |
-| `client_id` public | `af44f89e-ae86-4ebe-905f-6bf759cf6473` |
-| Autorisation | `https://login.tado.com/oauth2/authorize` |
-| Échange / renouvellement | `https://login.tado.com/oauth2/token` |
+| Public `client_id` | `af44f89e-ae86-4ebe-905f-6bf759cf6473` |
+| Authorization | `https://login.tado.com/oauth2/authorize` |
+| Exchange / refresh | `https://login.tado.com/oauth2/token` |
 | `scope` | `home.user offline_access` |
 | `response_type` | `code` |
 | PKCE | `S256` |
-| Callback embarqué | `https://app.tado.com/$LANG/auth/authorize` |
-| Callback choisi par Tado° Manager | `https://app.tado.com/fr/auth/authorize` |
+| Embedded callback | `https://app.tado.com/$LANG/auth/authorize` |
+| Callback chosen by Tado° Manager | `https://app.tado.com/fr/auth/authorize` |
 
-Il ne s’agit pas d’un flux `grant_type=password`. Aucun secret client embarqué n’est nécessaire dans le flux observé.
+This is not a `grant_type=password` flow. No embedded client secret is needed in the observed flow.
 
-### Séquence
+### Sequence
 
-1. Générer un `code_verifier` aléatoire de 128 caractères autorisés, puis `code_challenge = BASE64URL(SHA256(verifier))`, sans padding.
-2. Générer un `state` indépendant. Le bundle utilise le challenge d’une deuxième paire PKCE comme état ; Tado° Manager utilise directement 32 octets aléatoires encodés en base64url, avec la même fonction anti-CSRF.
-3. Ouvrir la page d’autorisation dans une fenêtre Electron isolée sans Node, sans preload et avec une session éphémère.
-4. Intercepter la navigation vers **l’origine et le chemin exacts** du callback avant son chargement. Vérifier `state`, l’unicité des paramètres et le délai local de cinq minutes. Le callback et le code sont à usage unique.
-5. Échanger le code dans le processus principal :
+1. Generate a random `code_verifier` of 128 allowed characters, then `code_challenge = BASE64URL(SHA256(verifier))`, without padding.
+2. Generate an independent `state`. The bundle uses the challenge of a second PKCE pair as the state; Tado° Manager directly uses 32 random bytes encoded in base64url, with the same anti-CSRF purpose.
+3. Open the authorization page in an isolated Electron window without Node, without preload and with an ephemeral session.
+4. Intercept navigation to the callback's **exact origin and path** before it loads. Check `state`, the uniqueness of the parameters and the local five-minute delay. The callback and the code are single-use.
+5. Exchange the code in the main process:
 
 ```http
 POST /oauth2/token
@@ -122,11 +122,11 @@ Content-Type: application/x-www-form-urlencoded
 client_id=af44f89e-ae86-4ebe-905f-6bf759cf6473&grant_type=authorization_code&scope=home.user%20offline_access&code=<code>&code_verifier=<verifier>&redirect_uri=https%3A%2F%2Fapp.tado.com%2Ffr%2Fauth%2Fauthorize
 ```
 
-L’espace peut être encodé en `+` par `URLSearchParams`, équivalent dans ce format.
+The space may be encoded as `+` by `URLSearchParams`, which is equivalent in this format.
 
-Champs de réponse lus par le bundle : `access_token`, `refresh_token`, `expires_in`, `scope`, `token_type`. Tado° Manager exige un jeton Bearer non vide et une durée positive. L’expiration est calculée à partir de l’instant de réception.
+Response fields read by the bundle: `access_token`, `refresh_token`, `expires_in`, `scope`, `token_type`. Tado° Manager requires a non-empty Bearer token and a positive lifetime. Expiry is computed from the moment of receipt.
 
-### Renouvellement
+### Refresh
 
 ```http
 POST /oauth2/token
@@ -136,50 +136,50 @@ Content-Type: application/x-www-form-urlencoded
 client_id=af44f89e-ae86-4ebe-905f-6bf759cf6473&grant_type=refresh_token&refresh_token=<refresh_token>
 ```
 
-Tado° Manager anticipe l’expiration de 30 secondes et mutualise les renouvellements concurrents. Il remplace le refresh token lorsqu’une rotation est renvoyée ; conserver l’ancien si le champ est absent est un choix de robustesse, pas un comportement serveur confirmé. Un refus HTTP 400/401 pendant le renouvellement efface la session locale. Une déconnexion pendant un échange invalide son résultat, qui ne peut pas rétablir la session.
+Tado° Manager refreshes 30 seconds before expiry and pools concurrent refreshes. It replaces the refresh token when a rotation is returned; keeping the old one if the field is missing is a robustness choice, not confirmed server behaviour. An HTTP 400/401 refusal during refresh clears the local session. Signing out during an exchange invalidates its result, which cannot restore the session.
 
-**Stockage :** jetons privés en mémoire du processus principal uniquement, jamais dans l’interface, les logs, `localStorage` ou un fichier. Il faut se reconnecter après fermeture. La déconnexion Tado° Manager est locale : elle ne révoque pas les jetons sur le serveur et ne déconnecte pas les autres clients. La configuration révèle `/oauth2/logout` et `/api/logout`, mais leur contrat n’a pas été établi et ils ne sont pas appelés.
+**Storage:** private tokens in the main process's memory only, never in the interface, logs, `localStorage` or a file. You must sign in again after closing. Tado° Manager's sign-out is local: it does not revoke the tokens on the server and does not sign out other clients. The configuration reveals `/oauth2/logout` and `/api/logout`, but their contract has not been established and they are not called.
 
-## 4. Maisons et génération
+## 4. Homes and generation
 
-Source : extraits `homes`, `api-base` et `generation`.
+Source: `homes`, `api-base` and `generation` excerpts.
 
-Le bundle lit la claim JWT `tado_homes`, dont chaque entrée possède un `id` :
+The bundle reads the JWT claim `tado_homes`, each entry of which has an `id`:
 
 ```json
 {"tado_homes": [{"id": 42}]}
 ```
 
-Si le jeton ne contient pas cette claim (rien ne la garantit en mode code d’appareil), Tado° Manager lit une fois par session `GET https://my.tado.com/api/v2/me` et prend `homes[].id` (champ décrit par la spec communautaire kritsel/tado-openapispec-v2). Cela coûte une requête du quota journalier.
+If the token does not contain this claim (nothing guarantees it in device code mode), Tado° Manager reads `GET https://my.tado.com/api/v2/me` once per session and takes `homes[].id` (a field described by the community spec kritsel/tado-openapispec-v2). This costs one request from the daily quota.
 
-Cet exemple est synthétique. Le décodage local du JWT sert à la découverte ; ce n’est **pas une vérification cryptographique ni un remplacement de l’autorisation serveur**. Tado° Manager n’accepte que des identifiants entiers positifs présents dans cette liste.
+This example is synthetic. Decoding the JWT locally is used for discovery; it is **not a cryptographic check nor a substitute for server authorization**. Tado° Manager only accepts positive integer identifiers present in this list.
 
-Pour chaque maison :
+For each home:
 
 ```http
 GET https://my.tado.com/api/v2/homes/42
 ```
 
-Le bundle utilise `generation === "LINE_X"` pour choisir la génération X. Les autres valeurs sont traitées comme classiques, comme dans le code observé. Tado° Manager ne tente pas automatiquement un autre backend après un refus.
+The bundle uses `generation === "LINE_X"` to choose the X generation. Other values are treated as classic, as in the observed code. Tado° Manager does not automatically try another backend after a refusal.
 
-## 5. API classique
+## 5. Classic API
 
-Source : extraits `classic`, `api-base` et `celsius`.
+Source: `classic`, `api-base` and `celsius` excerpts.
 
-| Méthode | Chemin relatif à `https://my.tado.com/api/v2` | Rôle |
+| Method | Path relative to `https://my.tado.com/api/v2` | Role |
 | --- | --- | --- |
-| GET | `/homes/{homeId}` | Détails de maison |
-| GET | `/homes/{homeId}/state` | Présence / état de maison, observé mais non exposé dans Tado° Manager |
-| GET | `/homes/{homeId}/zones` | Pièces et types |
-| GET | `/homes/{homeId}/zoneStates` | États groupés, objet `zoneStates` indexé par ID |
-| GET | `/homes/{homeId}/zones/{zoneId}/state` | État individuel, observé mais non utilisé |
-| GET | `/homes/{homeId}/zones/{zoneId}/capabilities` | Limites et pas des consignes |
-| PUT | `/homes/{homeId}/zones/{zoneId}/overlay` | Commande manuelle |
-| DELETE | `/homes/{homeId}/zones/{zoneId}/overlay` | Retour au programme |
+| GET | `/homes/{homeId}` | Home details |
+| GET | `/homes/{homeId}/state` | Presence / home state, observed but not exposed in Tado° Manager |
+| GET | `/homes/{homeId}/zones` | Rooms and types |
+| GET | `/homes/{homeId}/zoneStates` | Grouped states, `zoneStates` object keyed by ID |
+| GET | `/homes/{homeId}/zones/{zoneId}/state` | Individual state, observed but not used |
+| GET | `/homes/{homeId}/zones/{zoneId}/capabilities` | Setpoint limits and step |
+| PUT | `/homes/{homeId}/zones/{zoneId}/overlay` | Manual command |
+| DELETE | `/homes/{homeId}/zones/{zoneId}/overlay` | Back to schedule |
 
-Tado° Manager lit les capteurs `sensorDataPoints.insideTemperature.celsius`, `humidity.percentage`, la consigne `setting.temperature.celsius`, `setting.power`, `overlay` et `link.state`. Les capacités de chauffage sont lues dans `temperatures.celsius.{min,max,step}`. Ces réponses sont partiellement déduites des accès aux propriétés dans le bundle et des transformations ; elles ne constituent pas un schéma serveur exhaustif.
+Tado° Manager reads the sensors `sensorDataPoints.insideTemperature.celsius`, `humidity.percentage`, the setpoint `setting.temperature.celsius`, `setting.power`, `overlay` and `link.state`. Heating capabilities are read from `temperatures.celsius.{min,max,step}`. These responses are partly inferred from property accesses in the bundle and from the transformations; they do not make up an exhaustive server schema.
 
-### Consigne de chauffage pendant une heure
+### Heating setpoint for one hour
 
 ```json
 {
@@ -195,11 +195,11 @@ Tado° Manager lit les capteurs `sensorDataPoints.insideTemperature.celsius`, `h
 }
 ```
 
-**Détail important de cette version :** les appelants embarqués utilisent `termination.typeSkillBasedApp` sur la voie classique. Il ne faut pas remplacer ce champ par `type` en se fondant sur une ancienne documentation.
+**Important detail of this version:** the embedded callers use `termination.typeSkillBasedApp` on the classic path. This field must not be replaced by `type` on the strength of older documentation.
 
-Autres terminaisons : `{"typeSkillBasedApp":"MANUAL"}` jusqu’à annulation, ou `{"typeSkillBasedApp":"NEXT_TIME_BLOCK"}` jusqu’au prochain créneau. Aucun `durationInSeconds` n’est ajouté dans ces deux cas.
+Other terminations: `{"typeSkillBasedApp":"MANUAL"}` until cancelled, or `{"typeSkillBasedApp":"NEXT_TIME_BLOCK"}` until the next time block. No `durationInSeconds` is added in these two cases.
 
-Extinction :
+Turning off:
 
 ```json
 {
@@ -208,24 +208,24 @@ Extinction :
 }
 ```
 
-La température est absente, pas `0`. Retour au programme : `DELETE .../overlay` sans corps.
+The temperature is absent, not `0`. Back to schedule: `DELETE .../overlay` without a body.
 
-L’application sait afficher les autres types de zones, mais leur commande reste désactivée : les conversions climatisation/eau chaude du bundle n’ont pas été reconstruites.
+The app can display the other zone types, but their commands stay disabled: the bundle's air conditioning / hot water conversions have not been reconstructed.
 
-## 6. API tado° X / Hops
+## 6. tado° X / Hops API
 
-Source : extrait `line-x`.
+Source: `line-x` excerpt.
 
-| Méthode | Chemin relatif à `https://hops.tado.com` | Rôle |
+| Method | Path relative to `https://hops.tado.com` | Role |
 | --- | --- | --- |
-| GET | `/homes/{homeId}/rooms` | Pièces et états |
-| GET | `/homes/{homeId}/rooms/{roomId}` | État individuel, observé mais non utilisé |
-| POST | `/homes/{homeId}/rooms/{roomId}/manualControl` | Commande manuelle |
-| POST | `/homes/{homeId}/rooms/{roomId}/resumeSchedule` | Retour au programme |
+| GET | `/homes/{homeId}/rooms` | Rooms and states |
+| GET | `/homes/{homeId}/rooms/{roomId}` | Individual state, observed but not used |
+| POST | `/homes/{homeId}/rooms/{roomId}/manualControl` | Manual command |
+| POST | `/homes/{homeId}/rooms/{roomId}/resumeSchedule` | Back to schedule |
 
-Le mapper embarqué considère ces pièces comme du chauffage, utilise `connection.state === "CONNECTED"` et fixe une échelle `min=5`, `max=30`, `step=0.1`. Il lit `setting.temperature.value`, `sensorDataPoints`, `manualControlTermination` et `heatingPower`. Tado° Manager reprend cette échelle observée, qui n’est pas issue d’un endpoint de capacités X validé.
+The embedded mapper treats these rooms as heating, uses `connection.state === "CONNECTED"` and sets a scale of `min=5`, `max=30`, `step=0.1`. It reads `setting.temperature.value`, `sensorDataPoints`, `manualControlTermination` and `heatingPower`. Tado° Manager reuses this observed scale, which does not come from a validated X capabilities endpoint.
 
-### Consigne de chauffage pendant une heure
+### Heating setpoint for one hour
 
 ```json
 {
@@ -237,11 +237,11 @@ Le mapper embarqué considère ces pièces comme du chauffage, utilise `connecti
 }
 ```
 
-Ici, la terminaison est **`type`**, pas `typeSkillBasedApp`, et la température utilise **`value`**, pas `celsius`. Le champ `setting.type` classique n’est pas ajouté.
+Here the termination is **`type`**, not `typeSkillBasedApp`, and the temperature uses **`value`**, not `celsius`. The classic `setting.type` field is not added.
 
-Autres terminaisons : `{"type":"MANUAL"}` ou `{"type":"NEXT_TIME_BLOCK"}`. Le bundle supprime explicitement la durée dans ces cas.
+Other terminations: `{"type":"MANUAL"}` or `{"type":"NEXT_TIME_BLOCK"}`. The bundle explicitly removes the duration in these cases.
 
-Extinction :
+Turning off:
 
 ```json
 {
@@ -250,71 +250,71 @@ Extinction :
 }
 ```
 
-La température vaut ici **`null`**, différence à conserver par rapport au classique. Retour au programme : `POST .../resumeSchedule` avec le corps JSON **`{}`**.
+Here the temperature is **`null`**, a difference from classic that must be kept. Back to schedule: `POST .../resumeSchedule` with the JSON body **`{}`**.
 
-## 6 bis. Actions sur toute la maison (documentation communautaire)
+## 6a. Whole-home actions (community documentation)
 
-Ces appels ne viennent pas de l’application 10.12.0 analysée : ils suivent la documentation communautaire
-(spécification OpenAPI kritsel/tado-openapispec-v2, PyTado) et restent **à valider sur une installation réelle**.
-Chacun coûte une requête et passe par une confirmation native.
+These calls do not come from the analysed 10.12.0 app: they follow the community documentation
+(OpenAPI specification kritsel/tado-openapispec-v2, PyTado) and remain **to be validated on a real installation**.
+Each costs one request and goes through a native confirmation.
 
-| Action | Classique (`my.tado.com/api/v2`) | tado° X (`hops.tado.com`) |
+| Action | Classic (`my.tado.com/api/v2`) | tado° X (`hops.tado.com`) |
 |---|---|---|
-| Mode absent / présent | `PUT /homes/{id}/presenceLock` `{"homePresence":"AWAY"\|"HOME"}` | idem (API classique) |
-| Tout éteindre | `POST /homes/{id}/overlay` `{"overlays":[{"room":"<id>","overlay":{setting OFF, termination MANUAL}}]}` | `POST /homes/{id}/quickActions/allOff` `{}` |
-| Tout sur programme | `DELETE /homes/{id}/overlay?rooms=<id>,<id>` | `POST /homes/{id}/quickActions/resumeSchedule` `{}` |
-| Boost | `POST /homes/{id}/overlay`, chaque pièce à son maximum, `TIMER` 1800 s | `POST /homes/{id}/quickActions/boost` `{}` |
+| Away / home mode | `PUT /homes/{id}/presenceLock` `{"homePresence":"AWAY"\|"HOME"}` | same (classic API) |
+| Turn everything off | `POST /homes/{id}/overlay` `{"overlays":[{"room":"<id>","overlay":{setting OFF, termination MANUAL}}]}` | `POST /homes/{id}/quickActions/allOff` `{}` |
+| Everything on schedule | `DELETE /homes/{id}/overlay?rooms=<id>,<id>` | `POST /homes/{id}/quickActions/resumeSchedule` `{}` |
+| Boost | `POST /homes/{id}/overlay`, each room at its maximum, `TIMER` 1800 s | `POST /homes/{id}/quickActions/boost` `{}` |
 
-Seules les pièces de chauffage pilotables de la dernière lecture sont visées. L’état « absent » d’une maison
-classique se lit sans requête supplémentaire dans `zoneStates` (`tadoMode`) ; pour tado° X il reste inconnu.
+Only the controllable heating rooms from the last read are targeted. The “away” state of a classic home
+is read without any extra request from `zoneStates` (`tadoMode`); for tado° X it remains unknown.
 
-## 7. Erreurs, cadence et sécurité des commandes
+## 7. Errors, pacing and command safety
 
-Les règles suivantes sont des choix Tado° Manager, sauf mention contraire :
+The following rules are Tado° Manager choices, unless stated otherwise:
 
-- Actualisation **manuelle** uniquement. Une actualisation classique coûte deux lectures plus une lecture des capacités par pièce de chauffage ; X utilise une lecture des pièces. Aucun quota numérique n’est présumé.
-- Délai de 15 secondes pour chaque requête, corps de réponse compris, via `AbortSignal.timeout`.
-- GET refusé par HTTP 401 : un renouvellement, puis une seule reprise avec le nouveau jeton.
-- PUT, POST et DELETE de commande : **aucune reprise automatique**, même après 401, timeout, 429 ou erreur serveur. Une erreur de transport ne prouve pas l’absence d’application de la consigne.
-- 429 : remonter un statut de quota et, si fourni sous forme numérique, `Retry-After` en secondes. Pas de boucle de réessai. Les dates HTTP de `Retry-After` ne sont pas interprétées.
-- Réponses 204 ou vides : succès sans objet. JSON malformé : erreur explicite. Les corps d’erreur distants ne sont ni affichés ni journalisés.
-- IDs numériques positifs, maison présente dans le jeton, pièce préalablement chargée, en ligne et contrôlable. Le processus principal vérifie les limites et le pas de température ; l’interface seule n’est pas une frontière de sécurité.
-- Durées locales autorisées : 60 à 86 400 secondes. Cette borne est une restriction Tado° Manager, pas une limite prouvée du serveur. L’interface propose actuellement une heure.
-- Confirmation native avant chaque commande. Après acquittement, l’utilisateur actualise pour observer l’état réel.
+- **Manual** refresh only. A classic refresh costs two reads plus one capabilities read per heating room; X uses one read of the rooms. No numeric quota is assumed.
+- A 15-second timeout for each request, response body included, via `AbortSignal.timeout`.
+- GET refused with HTTP 401: one refresh, then a single retry with the new token.
+- Command PUT, POST and DELETE: **no automatic retry**, even after a 401, timeout, 429 or server error. A transport error does not prove that the setpoint was not applied.
+- 429: report a quota status and, if provided in numeric form, `Retry-After` in seconds. No retry loop. HTTP dates in `Retry-After` are not interpreted.
+- 204 or empty responses: success without an object. Malformed JSON: explicit error. Remote error bodies are neither displayed nor logged.
+- Positive numeric IDs, home present in the token, room previously loaded, online and controllable. The main process checks the temperature limits and step; the interface alone is not a security boundary.
+- Allowed local durations: 60 to 86,400 seconds. This bound is a Tado° Manager restriction, not a proven server limit. The interface currently offers one hour.
+- Native confirmation before each command. After acknowledgement, the user refreshes to see the actual state.
 
-La fenêtre principale est locale, sandboxée, sans Node, avec isolation de contexte, CSP sans réseau renderer et bridge IPC limité à six opérations. Les IPC sont réservés au frame principal de la fenêtre attendue. La fenêtre distante de connexion n’a pas ce bridge ; ses cookies et caches sont effacés à la fermeture. Les permissions, téléchargements et nouvelles fenêtres sont refusés.
+The main window is local, sandboxed, without Node, with context isolation, a CSP with no renderer network access and an IPC bridge limited to six operations. IPC is reserved for the main frame of the expected window. The remote sign-in window does not have this bridge; its cookies and caches are cleared on close. Permissions, downloads and new windows are refused.
 
-### Quota journalier
+### Daily quota
 
-Source : documentation publique tado° — [Limitation for REST API usage](https://help.tado.com/en/articles/12165739-limitation-for-rest-api-usage). 100 requêtes par jour pour un compte standard, 20 000 avec Auto-Assist ou AI Assist. Le quota est **par compte**, tous clients confondus, quel que soit le mode de connexion.
+Source: public tado° documentation — [Limitation for REST API usage](https://help.tado.com/en/articles/12165739-limitation-for-rest-api-usage). 100 requests per day for a standard account, 20,000 with Auto-Assist or AI Assist. The quota is **per account**, across all clients, whatever the connection mode.
 
-- Chaque réponse de `my.tado.com` ou `hops.tado.com` est lue pour l’en-tête `ratelimit: "perday";r=<restant>` (et `;t=<secondes avant recharge>` une fois épuisé). Un éventuel `ratelimit-policy: "perday";q=<limite>` donne la limite. Les réponses de `login.tado.com` sont comptées à part et ne modifient jamais le quota de l’API. **Format vu uniquement dans la documentation**, pas sur une réponse réelle.
-- Sans en-tête, le restant est décrémenté localement et affiché comme estimation. Les compteurs locaux (par type : connexion, pièces, historique, commandes) ne décrivent que Tado° Manager depuis le démarrage et ne sont pas persistés.
-- Avant chaque action, son coût est calculé depuis la mémoire, sans requête. Coût supérieur au restant : `QUOTA_INSUFFICIENT`. Lecture qui entamerait la réserve des commandes (10 par défaut, 0 à 50) : confirmation native. Les commandes de chauffage peuvent utiliser la réserve.
-- Après un HTTP 429 ou `r=0;t=…`, le transport refuse localement toute requête vers l’API jusqu’à l’heure de recharge (`Retry-After`, sinon `t`, sinon une heure).
-- Économie : les capacités de chaque zone sont lues une fois par session. Une actualisation classique coûte 2 requêtes au lieu de 2 + une par zone ; les jours passés de l’historique et `/me` restent en mémoire.
+- Each response from `my.tado.com` or `hops.tado.com` is read for the `ratelimit: "perday";r=<remaining>` header (and `;t=<seconds before reset>` once exhausted). A possible `ratelimit-policy: "perday";q=<limit>` gives the limit. Responses from `login.tado.com` are counted separately and never change the API quota. **Format seen only in the documentation**, not on a real response.
+- Without the header, the remaining count is decremented locally and shown as an estimate. The local counters (by type: sign-in, rooms, history, commands) only describe Tado° Manager since startup and are not persisted.
+- Before each action, its cost is computed from memory, without any request. Cost above the remaining count: `QUOTA_INSUFFICIENT`. A read that would eat into the command reserve (10 by default, 0 to 50): native confirmation. Heating commands may use the reserve.
+- After an HTTP 429 or `r=0;t=…`, the transport locally refuses any request to the API until the reset time (`Retry-After`, otherwise `t`, otherwise one hour).
+- Savings: each zone's capabilities are read once per session. A classic refresh costs 2 requests instead of 2 + one per zone; past days of the history and `/me` stay in memory.
 
-## 8. Régression et évolution du protocole
+## 8. Regression and protocol changes
 
 ```bash
 npm ci
 npm run test:protocol
 npm run test:coverage
 npm run check
-npm run smoke       # session graphique requise ; aucune connexion tado°
+npm run smoke       # graphical session required; no tado° sign-in
 ```
 
-Les 35 tests de protocole utilisent le vrai client et son vrai transport, avec un `fetch` simulé qui refuse toute requête non prévue. Aucun accès réseau, compte ou appareil n’est nécessaire. Les contrats de [`../test/fixtures/contracts.json`](../test/fixtures/contracts.json) ont été transcrits depuis les extraits indépendamment du client ; les réponses sont explicitement synthétiques, pas des captures.
+The 35 protocol tests use the real client and its real transport, with a mocked `fetch` that refuses any unexpected request. No network access, account or device is needed. The contracts in [`../test/fixtures/contracts.json`](../test/fixtures/contracts.json) were transcribed from the excerpts independently of the client; the responses are explicitly synthetic, not captures.
 
-Ils verrouillent notamment :
+In particular, they lock down:
 
-- URL OAuth, scope, client public, PKCE S256, encodage, callback exact, CSRF, expiration et usage unique.
-- Renouvellement concurrent, rotation, rejet et course avec déconnexion.
-- Maisons du JWT, génération et endpoints distincts classique/X.
-- Méthodes, en-têtes et corps exacts pour chaque durée, OFF et retour au programme ; absence contre `null` contre `{}`.
-- Capacités, pas, bornes, zones inconnues/hors ligne et types non pris en charge.
-- Reprise bornée des lectures, non-reprise des écritures, 429, redaction des erreurs et véritable signal d’expiration d’une requête pendante.
+- OAuth URL, scope, public client, PKCE S256, encoding, exact callback, CSRF, expiry and single use.
+- Concurrent refresh, rotation, rejection and race with sign-out.
+- Homes from the JWT, generation and separate classic/X endpoints.
+- Exact methods, headers and bodies for each duration, OFF and back to schedule; absent vs `null` vs `{}`.
+- Capabilities, step, bounds, unknown/offline zones and unsupported types.
+- Bounded retry of reads, no retry of writes, 429, error redaction and a real expiry signal for a pending request.
 
-Le test de fumée Electron vérifie séparément le démarrage réel, le preload, l’IPC, la CSP, la sandbox et le blocage des popups. La CI exécute la syntaxe, les tests hors ligne avec couverture et l’audit des dépendances.
+The Electron smoke test separately checks the real startup, preload, IPC, CSP, sandbox and popup blocking. CI runs the syntax check, the offline tests with coverage and the dependency audit.
 
-Ces tests détectent une régression du client par rapport au **contrat statique de cette version**, pas une modification distante du serveur. Avant d’affirmer la compatibilité opérationnelle, il faut effectuer une connexion consentie puis une lecture, et seulement ensuite une commande confirmée sur une pièce choisie. Ne jamais intégrer de véritables jetons, codes d’autorisation, emails ou identifiants de logement dans les fixtures.
+These tests detect a regression of the client against the **static contract of this version**, not a remote change on the server. Before claiming operational compatibility, a consented sign-in followed by a read must be performed, and only then a confirmed command on a chosen room. Never put real tokens, authorization codes, emails or home identifiers in the fixtures.

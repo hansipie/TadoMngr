@@ -5,225 +5,227 @@
 <h1 align="center">Tado° Manager</h1>
 
 <p align="center">
-  <strong>Votre chauffage tado°, sur votre bureau.</strong><br>
-  Un client indépendant pour les maisons tado° classiques et tado° X : en cloud, ou en local par HomeKit quand internet tombe.
+  <strong>Your tado° heating, on your desktop.</strong><br>
+  An independent client for classic tado° and tado° X homes: through the cloud, or locally over HomeKit when the internet goes down.
 </p>
 
 <p align="center">
   <a href="https://github.com/hansipie/TadoMngr/actions/workflows/test.yml"><img src="https://github.com/hansipie/TadoMngr/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
-  <a href="https://github.com/hansipie/TadoMngr/actions/workflows/release.yml"><img src="https://github.com/hansipie/TadoMngr/actions/workflows/release.yml/badge.svg" alt="Paquets"></a>
+  <a href="https://github.com/hansipie/TadoMngr/actions/workflows/release.yml"><img src="https://github.com/hansipie/TadoMngr/actions/workflows/release.yml/badge.svg" alt="Packages"></a>
   <a href="https://github.com/hansipie/TadoMngr/releases"><img src="https://img.shields.io/badge/version-1.1.1-019f8c" alt="Version 1.1.1"></a>
   <img src="https://img.shields.io/badge/Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-007d70" alt="Linux, Windows, macOS">
   <img src="https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white" alt="Electron 45">
-  <img src="https://img.shields.io/badge/interface-fran%C3%A7aise-2cc4ad" alt="Interface en français">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-1f6feb" alt="Licence GPL-3.0 ou ultérieure"></a>
+  <img src="https://img.shields.io/badge/interface-English%20%C2%B7%20fran%C3%A7ais-2cc4ad" alt="Interface in English and French">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-1f6feb" alt="License GPL-3.0 or later"></a>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-rooms-dark.png">
-    <img src="docs/screenshots/app-rooms-light.png" width="820" alt="La fenêtre principale : une carte par pièce, avec sa température, son humidité, sa consigne et la chauffe en cours">
+    <img src="docs/screenshots/app-rooms-light.png" width="820" alt="The main window: one card per room, with its temperature, humidity, setpoint and current heating">
   </picture>
 </p>
 
-## Points forts
+## Highlights
 
-- 🌡️ **Toutes les pièces d’un coup d’œil** : température, humidité, consigne, chauffe en cours, mode (programme, manuel, Boost, absent, éteint).
-- 🎛️ **Un potentiomètre pour la consigne**, de 5 °C à OFF, et un curseur pour sa durée (prochain créneau, durée, jusqu’à nouvel ordre). Chaque commande est confirmée.
-- 🏠 **Toute la maison en un clic** : absent / présent, programme, Boost de 30 minutes, tout éteindre.
-- 📈 **Historique** du jour choisi : température, consigne, demande de chauffe, humidité et météo, pièce par pièce.
-- 📡 **Mode local HomeKit** (bridge V3+) : temps réel sans quota, pilotage automatique, et relais du chauffage quand internet est coupé, avec réconciliation au retour.
-- 📊 **Dashboard** : une fenêtre compacte de synthèse, avec la courbe des 12 dernières heures de chaque pièce.
-- 🧮 **Le quota tado° sous contrôle** : requêtes restantes, coût estimé avant chaque lecture, réserve gardée pour les commandes.
-- 🌙 **Mode sombre**, qui suit le système ou un choix gardé.
-- 🔒 **Sécurité d’abord** : fenêtres isolées, IPC restreint, session et appairage chiffrés par le trousseau du système.
+- 🌡️ **Every room at a glance**: temperature, humidity, setpoint, current heating, mode (schedule, manual, Boost, away, off).
+- 🎛️ **A dial for the setpoint**, from 5 °C to OFF, and a slider for its duration (next time block, a duration, until further notice). Every command is confirmed.
+- 🏠 **The whole home in one click**: away / home, schedule, 30-minute Boost, turn everything off.
+- 📈 **History** of the chosen day: temperature, setpoint, heating demand, humidity and weather, room by room.
+- 📡 **HomeKit local mode** (V3+ bridge): real time without quota, automatic control, and heating takeover when the internet is down, with reconciliation when it comes back.
+- 📊 **Dashboard**: a compact summary window, with each room's curve over the last 12 hours.
+- 🧮 **The tado° quota under control**: remaining requests, estimated cost before each read, reserve kept for commands.
+- 🌙 **Dark mode**, following the system or a saved choice.
+- 🌐 **English or French interface**, switched with one button.
+- 🔒 **Security first**: isolated windows, restricted IPC, session and pairing encrypted by the system keyring.
 
-## Captures d’écran
+## Screenshots
 
-| Régler une pièce | Historique d’une journée |
+| Setting a room | A day's history |
 |---|---|
-| <img src="docs/screenshots/app-setpoint.png" alt="Le potentiomètre de consigne et le curseur de durée sur la carte du salon"> | <img src="docs/screenshots/app-history-light.png" alt="L’historique : météo extérieure, puis température, consigne et chauffe du salon sur 24 heures"> |
+| <img src="docs/screenshots/app-setpoint.png" alt="The setpoint dial and the duration slider on the living room card"> | <img src="docs/screenshots/app-history-light.png" alt="The history: outdoor weather, then the living room's temperature, setpoint and heating over 24 hours"> |
 
-| Dashboard (clair) | Dashboard (sombre) | Historique (sombre) |
+| Dashboard (light) | Dashboard (dark) | History (dark) |
 |---|---|---|
-| <img src="docs/screenshots/dashboard-light.png" alt="Le dashboard en thème clair, avec la courbe des 12 dernières heures de chaque pièce"> | <img src="docs/screenshots/dashboard-dark.png" alt="Le dashboard en thème sombre"> | <img src="docs/screenshots/app-history-dark.png" alt="L’historique en thème sombre"> |
+| <img src="docs/screenshots/dashboard-light.png" alt="The dashboard in the light theme, with each room's curve over the last 12 hours"> | <img src="docs/screenshots/dashboard-dark.png" alt="The dashboard in the dark theme"> | <img src="docs/screenshots/app-history-dark.png" alt="The history in the dark theme"> |
 
-<sub>Captures faites sur une maison de démonstration (`npm run screenshots`) : aucune donnée réelle.</sub>
+<sub>Screenshots taken on a demo home (`npm run screenshots`): no real data.</sub>
 
-## À propos
+## About
 
-Client Electron indépendant pour le chauffage tado°. Tado° Manager n’est ni édité ni soutenu par tado° GmbH ; « tado° » est une marque de son propriétaire.
+An independent Electron client for tado° heating. Tado° Manager is neither published nor endorsed by tado° GmbH; “tado°” is a trademark of its owner.
 
-## Démarrer
+## Getting started
 
-### Télécharger une version
+### Download a release
 
-Chaque [release](https://github.com/hansipie/TadoMngr/releases) fournit des paquets installables, construits par GitHub Actions (`.github/workflows/release.yml`), et leurs sommes SHA-256 dans `SHA256SUMS.txt` :
+Each [release](https://github.com/hansipie/TadoMngr/releases) provides installable packages, built by GitHub Actions (`.github/workflows/release.yml`), and their SHA-256 checksums in `SHA256SUMS.txt`:
 
-| Système | Fichiers |
+| System | Files |
 |---|---|
 | Linux x64 | `.AppImage` (portable), `.deb` (Debian/Ubuntu), `.rpm` (Fedora/openSUSE), `.tar.gz` |
-| Windows x64 | `.exe` (installateur), `.zip` (portable) |
-| macOS (Intel `x64` et Apple Silicon `arm64`) | `.dmg`, `.zip` |
+| Windows x64 | `.exe` (installer), `.zip` (portable) |
+| macOS (Intel `x64` and Apple Silicon `arm64`) | `.dmg`, `.zip` |
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
 chmod +x Tado-Manager-*-linux-x86_64.AppImage && ./Tado-Manager-*-linux-x86_64.AppImage
 ```
 
-Les paquets ne sont pas signés : Windows SmartScreen demande « Informations complémentaires › Exécuter quand même », et macOS bloque la première ouverture (clic droit › Ouvrir, ou `xattr -dr com.apple.quarantine "/Applications/Tado-Manager.app"`).
+The packages are not signed: Windows SmartScreen asks for “More info › Run anyway”, and macOS blocks the first launch (right-click › Open, or `xattr -dr com.apple.quarantine "/Applications/Tado-Manager.app"`).
 
-Publier une version : mettre à jour `version` dans `package.json`, puis pousser le tag correspondant (`git tag v1.1.0 && git push origin v1.1.0`). Le workflow peut aussi être lancé à la main (onglet Actions, ou `gh workflow run release.yml -f release_tag=v1.0.0`) : avec `release_tag`, les paquets sont ajoutés à la release de ce tag, qui doit exister et correspondre à la version de `package.json` ; sans, ils restent des artefacts du workflow.
+Publishing a release: update `version` in `package.json`, then push the matching tag (`git tag v1.1.0 && git push origin v1.1.0`). The workflow can also be run by hand (Actions tab, or `gh workflow run release.yml -f release_tag=v1.0.0`): with `release_tag`, the packages are added to that tag's release, which must exist and match the version in `package.json`; without it, they stay as workflow artifacts.
 
-### Depuis le dépôt
+### From the repository
 
-Le projet se trouve dans le dossier `TadoMngr` (anciennement `MyTado`). Les commandes ci-dessous se lancent depuis ce dossier.
+The project lives in the `TadoMngr` folder (formerly `MyTado`). The commands below are run from that folder.
 
-Paquet Linux x64 généré par `npm run pack` :
+Linux x64 package built by `npm run pack`:
 
 ```bash
 ./dist/Tado-Manager-linux-x64/Tado-Manager
 ```
 
-Le démarrage automatique à l’ouverture de session (`~/.config/autostart/tadomngr.desktop`) pointe vers cet exécutable : refaire le paquet le met à jour sur place, mais supprimer `dist/` ou déplacer le dossier du projet le casse (recocher alors la case dans l’application).
+Automatic start at login (`~/.config/autostart/tadomngr.desktop`) points to this executable: rebuilding the package updates it in place, but deleting `dist/` or moving the project folder breaks it (tick the box again in the app).
 
-Depuis les sources, avec Node.js 24 LTS recommandé :
+From source, with Node.js 24 LTS recommended:
 
 ```bash
 npm ci
 npm start
 ```
 
-Une session graphique et les bibliothèques système requises par Electron sont nécessaires. Ne pas désactiver la sandbox pour contourner un problème de démarrage.
+A graphical session and the system libraries Electron requires are needed. Do not disable the sandbox to work around a startup problem.
 
-## Utilisation
+## Usage
 
-1. Cliquer sur **Se connecter avec tado°**, puis se connecter dans la fenêtre tado° isolée.
-2. Choisir la maison. La génération classique ou X est déterminée par les détails renvoyés par tado°.
-3. Lire les températures et l’humidité ; les consignes sont affichées et saisies en **°C**. Le badge de chaque pièce indique son état : programme, commande manuelle (avec son heure de fin), Boost, éteinte, maison absente.
-4. Cliquer sur une pièce pour la régler. Le **potentiomètre** va de 5 °C à la consigne maximale ; son dernier cran, après un petit écart, est **OFF** (5 °C est magnétique). Le curseur **Durée** choisit jusqu’à quand la consigne tient : prochain créneau du programme, une durée, ou jusqu’à nouvel ordre. **Appliquer** envoie la consigne (ou l’arrêt), **Programme** rend la main au programme. Chaque commande nécessite une confirmation native, qui nomme la maison et la pièce.
-5. **Voir le programme** : le dernier quart du bouton *Programme* (icône calendrier) ouvre le programme de la pièce **en lecture seule** : une barre de 24 h par jour, colorée selon la température, avec la liste des créneaux, le jour et le créneau en cours. En cloud (maison classique), 2 requêtes, puis gardé 5 minutes sans requête ; en local, c’est la copie des programmes, sans requête. Le programme se modifie dans l’application tado°.
-6. **Toute la maison** : sous les pièces, quatre boutons agissent sur toutes les pièces, avec confirmation : *Passer en mode absent* (ou *présent*), *Programme* (toutes les pièces reprennent leur programme), *Boost* (toutes les pièces au maximum pendant 30 minutes) et *OFF* (tout éteindre). Après l’action, les pièces sont relues au bout de quelques secondes.
-7. **Onglet Appareils** : les appareils de chaque pièce (type, référence et numéro de série, appareil principal, en ligne ou hors ligne depuis…, pile, verrouillage enfant, firmware), sans requête supplémentaire pour une maison classique. **Faire clignoter** fait s’identifier un appareil (LED ou écran) pour le repérer, en une requête, sans confirmation. En local, l’onglet donne les numéros de série et indique s’ils sont joignables en HomeKit ; tado° X ne fournit pas cette liste.
-8. Cliquer sur **Actualiser** pour vérifier l’état. Aucun polling automatique de l’API tado°, afin de limiter les appels. Avec un bridge V3+ appairé, les cartes se mettent à jour en temps réel par HomeKit (voir *Temps réel* plus bas).
-9. **Thème** : le menu *Thème*, en haut à droite, choisit l’apparence : *Système* (par défaut, suit le mode clair ou sombre du système, y compris quand il change), *Clair* ou *Sombre*. Le choix est gardé d’une session à l’autre (`ui-settings.json` dans le dossier de données) et s’applique aussi aux boîtes de dialogue natives.
-10. **Dashboard** : une petite fenêtre de synthèse, en lecture seule, ouverte par l’entrée *Dashboard* du menu de l’icône de notification, ou en lançant Tado° Manager avec l’option `--dashboard` (pratique pour un raccourci clavier, ou sous GNOME sans l’extension AppIndicator). Elle affiche, pour la maison lue en dernier : le mode (cloud, local, coupure d’internet), la présence, chaque pièce (température, consigne ou arrêt, humidité, chauffe en cours), les alertes (pièce hors ligne, pile faible, quota bas) et le quota restant. Sous chaque pièce, une **courbe des 12 dernières heures** : température mesurée, consigne et périodes de chauffe (bandes orangées, plus foncées quand la demande est forte). Ces courbes viennent des valeurs du bridge, que Tado° Manager enregistre au fil de l’eau, en mode local comme en mode cloud (fichiers de l’historique local, gardés 400 jours). Là où elles manquent (Tado° Manager fermé, pas de bridge, bridge injoignable), les rapports journaliers tado° comblent les trous : celui de la veille est lu une fois, celui du jour au plus une fois par heure et seulement s’il reste un trou après la dernière lecture (une requête par pièce), jamais dans la réserve du quota gardée pour les commandes. Pour le reste, elle reprend la dernière lecture des pièces et, avec un bridge appairé, les valeurs du bridge en temps réel, sans requête. *Ouvrir Tado° Manager* affiche la fenêtre principale.
+1. Click **Sign in with tado°**, then sign in in the isolated tado° window.
+2. Choose the home. Whether it is a classic or an X generation home is determined from the details tado° returns.
+3. Read the temperatures and humidity; setpoints are shown and entered in **°C**. Each room's badge shows its state: schedule, manual command (with its end time), Boost, off, home away.
+4. Click a room to adjust it. The **dial** goes from 5 °C to the maximum setpoint; its last notch, after a small gap, is **OFF** (5 °C is magnetic). The **Duration** slider chooses how long the setpoint holds: next schedule block, a duration, or until further notice. **Apply** sends the setpoint (or turns the room off), **Schedule** hands control back to the schedule. Each command requires a native confirmation that names the home and the room.
+5. **View the schedule**: the last quarter of the *Schedule* button (calendar icon) opens the room's schedule **read-only**: a 24-hour bar per day, coloured by temperature, with the list of blocks, the current day and the current block. In the cloud (classic home), 2 requests, then kept 5 minutes without any request; in local mode, it is the schedule copy, without any request. The schedule is edited in the tado° app.
+6. **Whole home**: below the rooms, four buttons act on every room, with confirmation: *Switch to away mode* (or *home*), *Schedule* (every room resumes its schedule), *Boost* (every room at maximum for 30 minutes) and *OFF* (turn everything off). After the action, the rooms are read again a few seconds later.
+7. **Devices tab**: each room's devices (type, model and serial number, main device, online or offline since…, battery, child lock, firmware), without any extra request for a classic home. **Blink** makes a device identify itself (LED or display) so you can spot it, in one request, without confirmation. In local mode, the tab gives the serial numbers and shows whether they can be reached over HomeKit; tado° X does not provide this list.
+8. Click **Refresh** to check the state. There is no automatic polling of the tado° API, to limit calls. With a paired V3+ bridge, the cards update in real time over HomeKit (see *Real time* below).
+9. **Theme**: the *Theme* button, at the top right, chooses the appearance: *System* (default, follows the system's light or dark mode, including when it changes), *Light* or *Dark*. The choice is kept from one session to the next (`ui-settings.json` in the data folder) and also applies to native dialogs.
+10. **Language**: the language button, at the top right between *Theme* and *About*, switches the interface between English and French. By default, it follows the system language (French for a French system, English otherwise); a choice made with the button is kept from one session to the next.
+11. **Dashboard**: a small read-only summary window, opened from the *Dashboard* entry of the tray icon menu, or by starting Tado° Manager with the `--dashboard` option (handy for a keyboard shortcut, or under GNOME without the AppIndicator extension). For the home read last, it shows: the mode (cloud, local, internet outage), presence, each room (temperature, setpoint or off, humidity, current heating), alerts (room offline, low battery, low quota) and the remaining quota. Below each room, a **curve of the last 12 hours**: measured temperature, setpoint and heating periods (orange bands, darker when demand is high). These curves come from the bridge values, which Tado° Manager records as they arrive, in local mode as in cloud mode (local history files, kept 400 days). Where they are missing (Tado° Manager closed, no bridge, bridge unreachable), the tado° daily reports fill the gaps: yesterday's is read once, today's at most once an hour and only if a gap remains after the last read (one request per room), never out of the quota reserve kept for commands. For the rest, it reuses the last read of the rooms and, with a paired bridge, the bridge's real-time values, without any request. *Open Tado° Manager* shows the main window.
 
-### Mode local (HomeKit), sans internet
+### Local mode (HomeKit), without internet
 
-Troisième mode de connexion, affiché en deuxième dans la liste. Tado° Manager pilote directement l’**Internet Bridge V3+** sur le réseau local, par HomeKit (HAP sur IP, chiffré après appairage). Il n’utilise ni compte tado° ni quota. tado° X n’est pas pris en charge.
+A third connection mode, shown second in the list. Tado° Manager controls the **Internet Bridge V3+** directly on the local network, over HomeKit (HAP over IP, encrypted after pairing). It uses neither a tado° account nor quota. tado° X is not supported.
 
-1. Retirer le bridge d’Apple Maison, de Home Assistant (HomeKit) ou de tout autre contrôleur HomeKit, car le bridge n’accepte qu’**un seul contrôleur**.
-2. Choisir **Local (HomeKit)**, puis *Rechercher le bridge sur le réseau*. Saisir le code HomeKit imprimé sous le bridge et confirmer l’appairage. Une adresse IP locale peut aussi être saisie à la main.
-3. Facultatif mais recommandé : se connecter une fois à tado° et afficher les pièces. Tado° Manager enregistre alors les noms des pièces et le thermostat principal de chacune. Sans ce relevé, chaque thermostat apparaît sous son nom HomeKit.
-4. **Utiliser le mode local** : on peut lire la température, l’humidité, la consigne et le mode HomeKit, puis appliquer une consigne, éteindre ou passer en automatique (si le thermostat le propose). Chaque commande demande une confirmation native.
+1. Remove the bridge from Apple Home, Home Assistant (HomeKit) or any other HomeKit controller, as the bridge accepts **only one controller**.
+2. Choose **Local (HomeKit)**, then *Search the network for the bridge*. Enter the HomeKit code printed under the bridge and confirm the pairing. A local IP address can also be entered by hand.
+3. Optional but recommended: sign in to tado° once and display the rooms. Tado° Manager then records the room names and the main thermostat of each. Without this survey, each thermostat appears under its HomeKit name.
+4. **Use local mode**: you can read the temperature, humidity, setpoint and HomeKit mode, then apply a setpoint, turn off or switch to automatic (if the thermostat offers it). Each command asks for a native confirmation.
 
-Les clés d’appairage et le relevé des pièces sont enregistrés **chiffrés** par le trousseau du système (`safeStorage`, dans `homekit-pairing.bin` du dossier de données de l’application, `~/.config/tadomngr`). Sans trousseau réel (GNOME Keyring, KWallet…), rien n’est enregistré. *Oublier ce bridge* retire l’appairage du bridge lui-même, puis efface le fichier.
+The pairing keys and the room survey are stored **encrypted** by the system keyring (`safeStorage`, in `homekit-pairing.bin` in the app's data folder, `~/.config/tadomngr`). Without a real keyring (GNOME Keyring, KWallet…), nothing is stored. *Forget this bridge* removes the pairing from the bridge itself, then deletes the file.
 
-**Reprise des données de MyTado.** L’application s’appelait MyTado (nom technique `mytado`). Au premier lancement sous le nom `tadomngr`, Tado° Manager reprend une seule fois les données de `~/.config/mytado` : appairage, session gardée, historique local, journal, réglages et période locale. Le trousseau du système range la clé de chiffrement sous le nom de l’application : un court processus lancé sous l’ancien nom déchiffre l’appairage et la session, que Tado° Manager rechiffre avec sa propre clé. L’ancien dossier est ensuite renommé `~/.config/mytado.migrated` (supprimable une fois la reprise vérifiée) et l’entrée `mytado.desktop` de démarrage automatique est remplacée par `tadomngr.desktop`. Si l’ancienne version tourne encore, Tado° Manager demande de la quitter d’abord. En cas d’échec (trousseau verrouillé, par exemple), rien n’est modifié et la reprise est retentée au lancement suivant. Le choix du mode de connexion et la réserve de quota, gardés par Chromium, reprennent leur valeur par défaut.
+**Taking over MyTado's data.** The app used to be called MyTado (technical name `mytado`). On first launch under the name `tadomngr`, Tado° Manager takes over the data in `~/.config/mytado` once: pairing, saved session, local history, journal, settings and local period. The system keyring stores the encryption key under the app's name: a short process started under the old name decrypts the pairing and the session, which Tado° Manager re-encrypts with its own key. The old folder is then renamed `~/.config/mytado.migrated` (which can be deleted once the takeover is checked) and the `mytado.desktop` autostart entry is replaced by `tadomngr.desktop`. If the old version is still running, Tado° Manager asks to quit it first. On failure (locked keyring, for example), nothing is changed and the takeover is retried at the next launch. The connection mode choice and the quota reserve, kept by Chromium, return to their default values.
 
-**Copie des programmes.** En mode cloud, pour une maison classique et une fois le bridge appairé, le bouton *Copier les programmes pour le mode local* enregistre, chiffrés avec l’appairage, le programme actif de chaque pièce de chauffage et la durée par défaut des commandes manuelles. Le coût s’affiche à côté du bouton : 3 requêtes par pièce (programme actif, créneaux de tous les jours en une requête, durée par défaut). La copie ne se fait qu’à la demande, pour ménager le quota. Chaque jour doit être couvert de 00:00 à 24:00 sans trou, sinon la pièce n’est pas copiée. Les créneaux sont lus à l’heure du fuseau de la maison (`dateTimeZone`).
+**Schedule copy.** In cloud mode, for a classic home and once the bridge is paired, the *Copy the schedules for local mode* button stores, encrypted with the pairing, each heating room's active schedule and the default duration of manual commands. The cost is shown next to the button: 3 requests per room (active schedule, blocks for every day in one request, default duration). The copy is only made on demand, to spare the quota. Each day must be covered from 00:00 to 24:00 without a gap, otherwise the room is not copied. The blocks are read in the home's time zone (`dateTimeZone`).
 
-En local, chaque pièce affiche le créneau en cours (« Programme : 20,5 °C jusqu’à 22:00 »). Le bouton **Programme** applique ce créneau au bridge. Le bridge V3+ ne propose pas de mode automatique en HomeKit, donc c’est une consigne manuelle : tado° la termine au créneau suivant, comme observé sur un bridge réel. Sans copie pour une pièce, le bouton n’apparaît pas.
+In local mode, each room shows its current block (“Schedule: 20.5 °C until 22:00”). The **Schedule** button applies this block to the bridge. The V3+ bridge does not offer an automatic mode over HomeKit, so it is a manual setpoint: tado° ends it at the next block, as observed on a real bridge. Without a copy for a room, the button does not appear.
 
-**Pilotage local automatique.** En mode cloud, pour une maison à chauffage classique, le panneau *Paramètres* réunit toute la configuration : appairage du bridge (recherche, code HomeKit ; les noms des pièces viennent de la session ouverte), copie des programmes, passage immédiat en mode local, oubli du bridge, puis relais et règles une fois le bridge appairé. Le panneau se replie ; son titre indique qui pilote (cloud avec relais prêt, mode local, coupure). Il regroupe *En cas de coupure d’internet*, *Ouverture de session*, *Règles de pilotage* et *Activité* (le journal). En mode local, il propose :
+**Automatic local control.** In cloud mode, for a home with classic heating, the *Settings* panel gathers all the configuration: bridge pairing (search, HomeKit code; the room names come from the open session), schedule copy, immediate switch to local mode, forgetting the bridge, then takeover and rules once the bridge is paired. The panel folds away; its title shows who is in control (cloud with takeover ready, local mode, outage). It groups *If the internet goes down*, *Session start*, *Control rules* and *Activity* (the journal). In local mode, it offers:
 
-- *Appliquer les programmes copiés automatiquement* : désactivé par défaut, avec confirmation native à l’activation. À l’activation, chaque pièce est remise sur son créneau en cours. Ensuite, une consigne est envoyée à chaque changement de créneau, comme tado°. Une commande faite à la main reste en place jusqu’au créneau suivant.
-- *Absent* : plafonne les consignes du programme (16 °C par défaut, de 5 à 20 °C). Pas de géolocalisation.
-- *Fenêtre ouverte* (expérimental, désactivé par défaut) : une baisse de 1,5 °C en 10 minutes pendant la chauffe coupe la pièce 15 minutes.
-- *Hors-gel* : toujours actif quand le pilotage l’est. Une pièce éteinte qui descend sous 5 °C est chauffée à 7 °C.
+- *Apply the copied schedules automatically*: off by default, with a native confirmation when turned on. When turned on, each room is set back to its current block. Then a setpoint is sent at each block change, like tado°. A command made by hand stays in place until the next block.
+- *Away*: caps the schedule's setpoints (16 °C by default, from 5 to 20 °C). No geolocation.
+- *Open window* (experimental, off by default): a drop of 1.5 °C within 10 minutes while heating turns the room off for 15 minutes.
+- *Frost protection*: always active when control is. A room that is off and falls below 5 °C is heated to 7 °C.
 
-Règles de priorité : fenêtre, puis hors-gel, puis absence, puis programme. Une écriture qui échoue n’est pas rejouée à l’aveugle : l’état est relu au passage suivant, et la consigne n’est renvoyée que si la pièce diffère encore, au plus toutes les 5 minutes. Le pilotage passe toutes les minutes, y compris fenêtre fermée (voir *Arrière-plan*).
+Priority rules: window, then frost protection, then away, then schedule. A write that fails is not replayed blindly: the state is read again on the next pass, and the setpoint is only sent again if the room still differs, at most every 5 minutes. Control runs every minute, including with the window closed (see *Background*).
 
-Chaque action locale (automatique ou à la main) est notée dans le **journal**, `local-journal.jsonl`, qui servira à la réconciliation au retour d’internet. L’onglet **Historique** fonctionne aussi en local : Tado° Manager enregistre ce que rapporte le bridge (`local-history/`, un fichier par maison et par jour, gardé 400 jours). HomeKit n’indique que « chauffe ou non », sans intensité ni météo.
+Each local action (automatic or by hand) is recorded in the **journal**, `local-journal.jsonl`, used for reconciliation when the internet comes back. The **History** tab also works in local mode: Tado° Manager records what the bridge reports (`local-history/`, one file per home and per day, kept 400 days). HomeKit only says “heating or not”, without intensity or weather.
 
-En local, la durée d’une consigne suit le réglage de la pièce dans tado°. La présence tado° et le quota sont indisponibles. **Relais en cas de coupure internet.** Une fois un bridge appairé, la case *Prendre le relais en local si internet est coupé* (désactivée par défaut, confirmation native) est proposée aussi en mode cloud. Tado° Manager vérifie alors chaque minute qu’il joint le serveur tado° par une simple poignée de main TLS, sans requête HTTP, donc sans consommer de quota. Après trois échecs d’affilée (environ une minute), il ouvre la session HomeKit, affiche un bandeau et applique les programmes copiés (avec absence, fenêtre ouverte et hors-gel selon les réglages). La session cloud reste en mémoire. Au premier succès, le cloud redevient la référence : le pilotage local s’arrête et Tado° Manager revient en mode cloud. Si Tado° Manager est lancé sans internet et que le relais est actif, il démarre directement en local ; au retour d’internet, il demande de se reconnecter à tado°.
+In local mode, the duration of a setpoint follows the room's setting in tado°. tado° presence and the quota are unavailable. **Takeover when the internet is down.** Once a bridge is paired, the *Take over locally if the internet goes down* box (off by default, native confirmation) is also offered in cloud mode. Tado° Manager then checks every minute that it can reach the tado° server with a simple TLS handshake, without any HTTP request, so without using quota. After three failures in a row (about a minute), it opens the HomeKit session, shows a banner and applies the copied schedules (with away, open window and frost protection according to the settings). The cloud session stays in memory. On the first success, the cloud becomes the reference again: local control stops and Tado° Manager returns to cloud mode. If Tado° Manager is started without internet and the takeover is on, it starts directly in local mode; when the internet comes back, it asks to sign in to tado° again.
 
-**Arrière-plan.** Dès qu’un bridge est appairé, Tado° Manager affiche une icône dans la barre de notification : sa couleur indique l’état (vert : cloud, orange : local ou coupure, gris : non connecté), et son menu permet de rouvrir la fenêtre, d’ouvrir le *Dashboard* ou de quitter. Fermer la fenêtre ne fait que la masquer : la surveillance d’internet et le pilotage continuent ; seul *Quitter Tado° Manager* les arrête. Une seule instance tourne : relancer Tado° Manager réaffiche la fenêtre. La case *Lancer Tado° Manager en arrière-plan à l’ouverture de session* crée `~/.config/autostart/tadomngr.desktop` (option `--hidden`, sans fenêtre). Des notifications système signalent la coupure et le retour d’internet. Si internet revient alors qu’aucune session tado° n’est ouverte (après un redémarrage), Tado° Manager rend la main au cloud et demande de se connecter pour réconcilier. Sous GNOME, l’icône n’apparaît qu’avec l’extension *AppIndicator* ; sans elle, relancer Tado° Manager rouvre la fenêtre. Un PC en veille ne pilote rien. Si le dossier de l’application est déplacé, recochez la case de démarrage automatique.
+**Background.** As soon as a bridge is paired, Tado° Manager shows an icon in the system tray: its colour shows the state (green: cloud, orange: local or outage, grey: not connected), and its menu lets you reopen the window, open the *Dashboard* or quit. Closing the window only hides it: internet monitoring and control go on; only *Quit Tado° Manager* stops them. Only one instance runs: starting Tado° Manager again shows the window. The *Start Tado° Manager in the background when the session opens* box creates `~/.config/autostart/tadomngr.desktop` (`--hidden` option, without a window). System notifications report the internet going down and coming back. If the internet comes back while no tado° session is open (after a restart), Tado° Manager hands control back to the cloud and asks you to sign in to reconcile. Under GNOME, the icon only appears with the *AppIndicator* extension; without it, starting Tado° Manager again reopens the window. A sleeping PC controls nothing. If the app folder is moved, tick the autostart box again.
 
-**Temps réel.** Dès qu’un bridge est appairé, Tado° Manager s’abonne aux événements HomeKit du bridge : chaque changement de température, d’humidité, de consigne, de mode ou de chauffe est poussé par le bridge et met la carte de la pièce à jour sur place, sans requête tado° ni quota. Cela vaut en mode local et **aussi en mode cloud**, où la session HomeKit est ouverte à côté de la session tado°, pour la lecture seulement : les commandes passent toujours par tado°. En mode cloud, le badge *Commande manuelle / Programme automatique* reste celui du dernier *Actualiser*. Si le bridge refuse les événements, Tado° Manager le lit toutes les 30 s ; s’il coupe la connexion d’événements, Tado° Manager le lit en attendant de se réabonner une minute plus tard. Une lecture de contrôle a lieu toutes les 5 minutes même avec les événements. Les graphiques de l’onglet *Historique* du jour suivent aussi ces valeurs : chaque valeur reçue prolonge les courbes (température, humidité, consigne, chauffe) jusqu’à maintenant, redessinées au plus toutes les 15 s et jamais sous le pointeur ; les tableaux ouverts restent ouverts. Les jours passés ne changent pas. La pastille *Temps réel* (ou *Quasi temps réel* en lecture périodique) de la barre d’état indique l’heure de la dernière valeur reçue. Bridge injoignable en mode cloud : nouvel essai chaque minute.
+**Real time.** As soon as a bridge is paired, Tado° Manager subscribes to the bridge's HomeKit events: each change of temperature, humidity, setpoint, mode or heating is pushed by the bridge and updates the room's card in place, without any tado° request or quota. This applies in local mode and **also in cloud mode**, where the HomeKit session is opened beside the tado° session, for reading only: commands always go through tado°. In cloud mode, the *Manual control / Automatic schedule* badge stays as of the last *Refresh*. If the bridge refuses events, Tado° Manager reads it every 30 s; if it drops the event connection, Tado° Manager reads it while waiting to subscribe again a minute later. A check read happens every 5 minutes even with events. The charts of today's *History* tab also follow these values: each value received extends the curves (temperature, humidity, setpoint, heating) up to now, redrawn at most every 15 s and never under the pointer; open tables stay open. Past days do not change. The *Real time* pill (or *Near real time* when reading periodically) in the status bar shows the time of the last value received. Bridge unreachable in cloud mode: new attempt every minute.
 
-**Réconciliation.** De retour sur le cloud, Tado° Manager liste, pièce par pièce, ce qui a été changé en local pendant la période (d’après le journal : dernière consigne, nombre de changements, échecs non confirmés). Pour chaque pièce : *Rendre la main au programme tado°* (commande cloud, confirmée) ou *Laisser tel quel*. Deux coupures non réconciliées s’additionnent en une seule période (`local-period.json`).
+**Reconciliation.** Back on the cloud, Tado° Manager lists, room by room, what was changed locally during the period (from the journal: last setpoint, number of changes, unconfirmed failures). For each room: *Give control back to the tado° schedule* (cloud command, confirmed) or *Leave as is*. Two unreconciled outages add up to a single period (`local-period.json`).
 
-Les endpoints de programme (`schedule/activeTimetable`, `schedule/timetables/{id}/blocks`, `defaultOverlay`), d’actions sur toute la maison (`presenceLock`, `overlay` de plusieurs pièces, `quickActions` pour tado° X) et d’identification d’un appareil (`devices/{série}/identify`) sont documentés par la communauté et utilisés par PyTado. Ils ne figurent pas dans les preuves extraites du XAPK.
+The endpoints for schedules (`schedule/activeTimetable`, `schedule/timetables/{id}/blocks`, `defaultOverlay`), whole-home actions (`presenceLock`, multi-room `overlay`, `quickActions` for tado° X) and device identification (`devices/{serial}/identify`) are documented by the community and used by PyTado. They are not among the evidence extracted from the XAPK.
 
-Avec un bridge en retard sur une commande cloud, la carte garde pendant quelques minutes l’état confirmé par tado°, au lieu de revenir un moment à l’ancien état.
+With a bridge lagging behind a cloud command, the card keeps the state confirmed by tado° for a few minutes, instead of briefly reverting to the old state.
 
-La climatisation, l’eau chaude et les pièces hors ligne ou sans capacités reconnues sont en lecture seule. Les programmes se consultent mais ne se modifient pas. Pas d’installation d’appareils, de géolocalisation ni de connexion radio locale.
+Air conditioning, hot water and rooms that are offline or without recognised capabilities are read-only. Schedules can be viewed but not edited. No device installation, geolocation or local radio connection.
 
-Par défaut, la case *Rester connecté sur cet ordinateur* est cochée : seul le jeton de rafraîchissement tado° (jamais un mot de passe, que Tado° Manager ne voit pas ; jamais le jeton d’accès) est gardé dans `tado-session.bin`, chiffré par le trousseau du système (Electron `safeStorage`, refusé sans trousseau), en mode 0600. tado° fait tourner ce jeton à chaque usage : chaque nouveau jeton remplace le précédent dans le fichier. Au lancement, Tado° Manager l’échange contre un jeton d’accès ; s’il est refusé, le fichier est effacé et une reconnexion est demandée ; sans internet, la session est gardée en mémoire (et le relais local s’applique si activé). Case décochée : les jetons restent en mémoire du processus principal et sont oubliés à la fermeture. *Se déconnecter* efface aussi la session gardée. Le renderer ne reçoit ni jeton ni mot de passe. La déconnexion est locale et ne révoque pas la session côté serveur.
+By default, the *Stay signed in on this computer* box is ticked: only the tado° refresh token (never a password, which Tado° Manager never sees; never the access token) is kept in `tado-session.bin`, encrypted by the system keyring (Electron `safeStorage`, refused without a keyring), with mode 0600. tado° rotates this token on each use: each new token replaces the previous one in the file. At launch, Tado° Manager exchanges it for an access token; if it is refused, the file is deleted and a new sign-in is requested; without internet, the session is kept in memory (and the local takeover applies if turned on). Box unticked: the tokens stay in the main process's memory and are forgotten on close. *Sign out* also deletes the saved session. The renderer receives neither token nor password. Signing out is local and does not revoke the session on the server.
 
-## Validation et limites
+## Validation and limits
 
-- **93 tests de régression hors ligne passent**, dont des scénarios de bout en bout contre un bridge HomeKit simulé (coupure, reprise en local, application du programme, commande à la main, retour d’internet, réconciliation ; démarrage sans internet ni session ; bridge injoignable), sur les requêtes classiques/X, OAuth PKCE, refresh, erreurs et sécurité des commandes. Le mode local est couvert par un vrai appairage HomeKit contre un bridge simulé (`hap-nodejs`, sur l’interface locale) : lecture, écriture, contrôleur unique et retrait de l’appairage.
-- Test de fumée réussi dans une vraie fenêtre Electron avec sandbox, preload, IPC et CSP.
-- Paquet Linux x64 construit ; audit npm sans vulnérabilité connue au moment de la vérification.
-- **Validé sur un vrai compte** : connexion et actions sur toute la maison (vérifiées dans l’application officielle). La lecture du programme et *Faire clignoter* restent à confirmer sur des appareils réels. Le mode local a été appairé à un vrai bridge V3+ : noms des pièces, lecture et consigne validés ; la copie des programmes ne l’est pas encore. L’accès direct à Hops et l’acceptation du flux OAuth dans Electron restent à confirmer. Ce logiciel n’est pas un client officiel garanti par tado°.
+- **110 offline regression tests pass**, including end-to-end scenarios against a simulated HomeKit bridge (outage, local takeover, schedule application, manual command, internet return, reconciliation; startup without internet or session; unreachable bridge), on classic/X requests, OAuth PKCE, refresh, errors and command safety. Local mode is covered by a real HomeKit pairing against a simulated bridge (`hap-nodejs`, on the local interface): read, write, single controller and pairing removal.
+- Smoke test passed in a real Electron window with sandbox, preload, IPC and CSP.
+- Linux x64 package built; npm audit with no known vulnerability at the time of checking.
+- **Validated on a real account**: sign-in and whole-home actions (checked in the official app). Reading schedules and *Blink* remain to be confirmed on real devices. Local mode was paired with a real V3+ bridge: room names, reading and setpoint validated; the schedule copy is not yet. Direct access to Hops and acceptance of the OAuth flow in Electron remain to be confirmed. This software is not an official client guaranteed by tado°.
 
-Une erreur réseau après une commande ne prouve pas qu’elle n’a pas été appliquée. Vérifier l’état avant de réessayer ; les écritures ne sont jamais renvoyées automatiquement.
+A network error after a command does not prove it was not applied. Check the state before trying again; writes are never resent automatically.
 
 ## Tests
 
 ```bash
-npm test                  # régression du protocole, sans réseau ni compte
-npm run test:coverage     # couverture du cœur src/
-npm run check             # syntaxe JavaScript
-npm run smoke             # vrai Electron, session graphique requise
+npm test                  # protocol regression, without network or account
+npm run test:coverage     # coverage of the src/ core
+npm run check             # JavaScript syntax
+npm run smoke             # real Electron, graphical session required
 npm audit
-npm run pack              # paquet pour la plateforme courante dans dist/
-npm run dist              # paquets installables (AppImage, deb, rpm / exe / dmg) dans dist/
-npm run screenshots       # captures du README (docs/screenshots/), sur une maison de démonstration
+npm run pack              # package for the current platform in dist/
+npm run dist              # installable packages (AppImage, deb, rpm / exe / dmg) in dist/
+npm run screenshots       # README screenshots (docs/screenshots/), on a demo home
 ```
 
-Les réponses des fixtures sont synthétiques. Les attentes sortantes sont transcrites depuis les extraits de l’APK, pas obtenues d’un serveur réel.
+The fixture responses are synthetic. The outgoing expectations are transcribed from the APK excerpts, not obtained from a real server.
 
-## Protocole et provenance
+## Protocol and provenance
 
-Voir **[docs/protocol.md](docs/protocol.md)** : authentification, endpoints, en-têtes, payloads, différences classique/X, erreurs, décisions d’implémentation et limites des preuves.
+See **[docs/protocol.md](docs/protocol.md)**: authentication, endpoints, headers, payloads, classic/X differences, errors, implementation decisions and limits of the evidence.
 
-Les extraits du code de l’application officielle ne sont pas versionnés ; seules leurs empreintes le sont, dans `test/fixtures/contracts.json` (`provenance`). Pour les régénérer en local depuis le même XAPK, sans l’exécuter (fichier `docs/evidence/source-excerpts.json`, ignoré par git, puis vérifié par les tests) :
+Excerpts of the official app's code are not versioned; only their fingerprints are, in `test/fixtures/contracts.json` (`provenance`). To regenerate them locally from the same XAPK, without running it (file `docs/evidence/source-excerpts.json`, ignored by git, then checked by the tests):
 
 ```bash
-python3 scripts/extract-evidence.py '/chemin/tado°_10.12.0_APKPure.xapk'
+python3 scripts/extract-evidence.py '/path/to/tado°_10.12.0_APKPure.xapk'
 ```
 
-Le XAPK et le bundle propriétaire complet ne sont pas redistribués dans ce dépôt. Le premier fichier fourni, nommé `uptodown-com.tado.apk`, était l’application Uptodown et n’est pas la source utilisée ici.
+The XAPK and the full proprietary bundle are not redistributed in this repository. The first file provided, named `uptodown-com.tado.apk`, was the Uptodown app and is not the source used here.
 
-## Organisation
+## Layout
 
-- `src/auth.mjs` : connexion par **code d’appareil** (par défaut, méthode documentée par tado° pour les applications tierces) ou connexion web PKCE (déconseillée, sur choix explicite), refresh, session en mémoire et reprise d’une session gardée.
-- `src/session-store.mjs` : session tado° gardée (« Rester connecté »), chiffrée par le trousseau.
-- `src/transport.mjs` : HTTPS, timeout, erreurs sans données sensibles.
-- `src/quota.mjs` : quota journalier tado° (en-tête `ratelimit`), compteurs par type, réserve pour les commandes et blocage local après dépassement.
-- `src/client.mjs` : contrats classiques/X, lecture et validation des commandes. Garde aussi la carte pièce → numéros de série pour le mode local.
-- `src/homekit.mjs` : découverte mDNS, appairage, lecture et écriture HomeKit (bibliothèque `hap-controller`, transport IP seulement), restriction aux adresses du réseau local.
-- `src/pairing-store.mjs` : appairage et carte des pièces, chiffrés par le trousseau du système.
-- `src/local.mjs` : client du mode local, mêmes formes que le client cloud.
-- `src/schedule.mjs` : validation des programmes copiés et calcul du créneau en cours au fuseau de la maison.
-- `src/autopilot.mjs` : pilotage local automatique (programme, absence, fenêtre ouverte, hors-gel) et ses réglages.
-- `src/journal.mjs` : journal des actions locales et résumé par pièce pour la réconciliation.
-- `src/background.mjs` : démarrage automatique (entrée XDG autostart) et image de l’icône de notification.
-- `src/failover.mjs` : qui pilote (cloud, local, personne), bascule sur coupure et retour, réconciliation.
-- `src/connectivity.mjs` : surveillance d’internet (sonde TLS sans quota) et période locale à réconcilier.
-- `src/local-history.mjs` : historique local, relu au format d’un rapport journalier tado°.
-- `src/live.mjs` : temps réel par HomeKit (événements du bridge, lecture périodique en repli), dans les deux modes.
-- `src/theme.mjs` : thème de l’interface (système, clair, sombre), gardé dans `ui-settings.json`.
-- `src/dashboard.mjs` : synthèse du Dashboard, construite sans requête à partir de la dernière lecture et des valeurs du bridge ; courbes de l’historique local, dont les trous sont comblés par les rapports tado°.
-- `src/migration.mjs` : reprise unique des données de l’ancien nom technique `mytado` (rechiffrement de l’appairage et de la session).
-- `electron/` : fenêtres isolées et bridge IPC restreint.
-- `electron/entry.mjs` : point d’entrée ; lance `electron/legacy-decrypt.mjs` (déchiffrement sous l’ancien nom, pour la reprise) ou `electron/main.mjs`.
-- `renderer/` : interface française locale ; `renderer/app.js` porte les cartes des pièces, le potentiomètre, la durée, les actions sur toute la maison, l’onglet *Appareils* et la fenêtre de programme.
-- `renderer/dashboard.html`, `renderer/dashboard.js` et `electron/dashboard-preload.cjs` : fenêtre du Dashboard, avec son propre canal IPC réduit à deux actions en lecture (sa synthèse, l’ouverture de la fenêtre principale).
-- `renderer/history.js` : vue « Historique » (un graphique par pièce, curseur synchronisé). Elle lit `GET /api/v2/homes/{id}/zones/{zone}/dayReport?date=AAAA-MM-JJ`, endpoint public connu mais **absent des preuves extraites du XAPK** ; il est aussi utilisé pour tado° X sans validation sur un appareil réel.
-- `test/` : contrats de référence et régression hors ligne.
-- `scripts/screenshots/` : captures du README, prises dans un vrai Electron sur des données inventées (aucun compte, aucun réseau).
-- `build/icon.svg` : icône de l’application ; `build/icon.png` (paquets) et `electron/icon.png` (fenêtres) en sont tirés.
-- `.github/workflows/test.yml` : syntaxe, couverture et audit en CI.
+- `src/auth.mjs`: sign-in by **device code** (default, the method tado° documents for third-party apps) or web PKCE sign-in (not recommended, on explicit choice), refresh, in-memory session and resuming a saved session.
+- `src/session-store.mjs`: saved tado° session (“Stay signed in”), encrypted by the keyring.
+- `src/transport.mjs`: HTTPS, timeout, errors without sensitive data.
+- `src/quota.mjs`: tado° daily quota (`ratelimit` header), counters by type, reserve for commands and local block after overrun.
+- `src/client.mjs`: classic/X contracts, reading and validation of commands. Also keeps the room → serial numbers map for local mode.
+- `src/homekit.mjs`: mDNS discovery, pairing, HomeKit read and write (`hap-controller` library, IP transport only), restricted to local network addresses.
+- `src/pairing-store.mjs`: pairing and room map, encrypted by the system keyring.
+- `src/local.mjs`: local mode client, same shapes as the cloud client.
+- `src/schedule.mjs`: validation of copied schedules and computation of the current block in the home's time zone.
+- `src/autopilot.mjs`: automatic local control (schedule, away, open window, frost protection) and its settings.
+- `src/journal.mjs`: journal of local actions and per-room summary for reconciliation.
+- `src/background.mjs`: automatic start (XDG autostart entry) and tray icon image.
+- `src/failover.mjs`: who is in control (cloud, local, nobody), switch on outage and return, reconciliation.
+- `src/connectivity.mjs`: internet monitoring (TLS probe without quota) and local period to reconcile.
+- `src/local-history.mjs`: local history, read back in the format of a tado° daily report.
+- `src/live.mjs`: real time over HomeKit (bridge events, periodic reads as a fallback), in both modes.
+- `src/theme.mjs`: interface theme (system, light, dark), kept in `ui-settings.json`.
+- `src/dashboard.mjs`: Dashboard summary, built without any request from the last read and the bridge values; local history curves, whose gaps are filled by tado° reports.
+- `src/migration.mjs`: one-time takeover of the data from the old technical name `mytado` (re-encryption of the pairing and the session).
+- `electron/`: isolated windows and restricted IPC bridge.
+- `electron/entry.mjs`: entry point; starts `electron/legacy-decrypt.mjs` (decryption under the old name, for the takeover) or `electron/main.mjs`.
+- `renderer/`: local interface in English and French; `renderer/app.js` holds the room cards, the dial, the duration, the whole-home actions, the *Devices* tab and the schedule window.
+- `renderer/dashboard.html`, `renderer/dashboard.js` and `electron/dashboard-preload.cjs`: Dashboard window, with its own IPC channel limited to two read actions (its summary, opening the main window).
+- `renderer/history.js`: “History” view (one chart per room, synchronised cursor). It reads `GET /api/v2/homes/{id}/zones/{zone}/dayReport?date=YYYY-MM-DD`, a known public endpoint but **absent from the evidence extracted from the XAPK**; it is also used for tado° X without validation on a real device.
+- `test/`: reference contracts and offline regression.
+- `scripts/screenshots/`: README screenshots, taken in a real Electron on made-up data (no account, no network).
+- `build/icon.svg`: the app icon; `build/icon.png` (packages) and `electron/icon.png` (windows) are derived from it.
+- `.github/workflows/test.yml`: syntax, coverage and audit in CI.
 
-## Licence
+## License
 
-Tado° Manager est un logiciel libre : vous pouvez le redistribuer et le modifier selon les termes de la [GNU General Public License](LICENSE) publiée par la Free Software Foundation, version 3 ou (à votre choix) toute version ultérieure. Toute version distribuée, modifiée ou non, doit rester sous cette licence, avec son code source.
+Tado° Manager is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 or (at your option) any later version. Any distributed version, modified or not, must stay under this license, with its source code.
 
-Il est distribué dans l’espoir d’être utile, mais **sans aucune garantie**, ni de qualité marchande ni d’adéquation à un usage particulier. Il pilote un chauffage : vérifiez l’état réel de votre installation avant de vous y fier. Les dépendances gardent leurs propres licences (MIT, ISC, BSD, Apache-2.0 ; MPL-2.0 pour `hap-controller`).
+It is distributed in the hope that it will be useful, but **without any warranty**, without even the implied warranty of merchantability or fitness for a particular purpose. It controls heating: check the actual state of your installation before relying on it. Dependencies keep their own licenses (MIT, ISC, BSD, Apache-2.0; MPL-2.0 for `hap-controller`).
 
 Copyright © 2026 hansipie
