@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, session, safeStorage, Tray, Menu, Notification, nativeImage } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, session, safeStorage, Tray, Menu, Notification, nativeImage, nativeTheme } from 'electron';
 import os from 'node:os';
 import { readFileSync, readlinkSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -22,6 +22,7 @@ import { LiveFeed } from '../src/live.mjs';
 import { reportDate } from '../src/client.mjs';
 import { Autostart, HIDDEN_FLAG, trayBitmap } from '../src/background.mjs';
 import { LEGACY, migrateLegacy } from '../src/migration.mjs';
+import { ThemeFile, validTheme } from '../src/theme.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const ui = pathToFileURL(path.join(directory, '../renderer/index.html')).href;
@@ -80,6 +81,17 @@ auth.onToken = token => {
   return undefined;
 };
 async function forgetSession() { remember = false; await sessionStore().remove().catch(() => {}); }
+/* Interface theme: system (default), light or dark, kept between sessions. nativeTheme.themeSource drives the page's
+   prefers-color-scheme, the native dialogs and the window frame alike. */
+let themes = null;
+const themeFile = () => (themes ??= new ThemeFile({ file: path.join(app.getPath('userData'), 'ui-settings.json') }));
+const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#141b1c' : '#f4f6f7');
+async function setTheme(theme) {
+  validTheme(theme);
+  await themeFile().save(theme);
+  nativeTheme.themeSource = theme;
+  return { theme };
+}
 
 function pairing() {
   const data = app.getPath('userData');
@@ -218,7 +230,7 @@ function secureSession(s) {
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1100, height: 800, minWidth: 700, minHeight: 600, title: 'Tado° Manager', show: !startHidden || !!mainWindow,
-    backgroundColor: '#f4f6f7', autoHideMenuBar: true,
+    backgroundColor: windowBackground(), autoHideMenuBar: true,
     webPreferences: { preload: path.join(directory, 'preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true,
       webSecurity: true, webviewTag: false },
@@ -441,6 +453,9 @@ async function dispatch(action, args) {
     : { connected: auth.connected, method: auth.method };
   if (action === 'localStatus') return localStatus();
   if (action === 'about') return about();
+  // Interface theme: local only, allowed at any time.
+  if (action === 'theme') return { theme: nativeTheme.themeSource };
+  if (action === 'themeSet') return setTheme(args[0]);
   // Values already received from the bridge: no request, allowed while another operation runs.
   if (action === 'live') return liveRooms(args[0]);
   if (action === 'autopilot') {
@@ -805,6 +820,9 @@ await probeKeyring();
 // Before anything reads the data folder.
 if (!(await migrate())) { app.exit(0); return; }
 secureSession(session.defaultSession);
+nativeTheme.themeSource = await themeFile().load();
+// The window background (seen while resizing or loading) follows the theme, whatever changed it.
+nativeTheme.on('updated', () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(windowBackground()); });
 ipcMain.handle('tadomngr', async (event, action, ...args) => {
   if (!mainWindow || event.sender !== mainWindow.webContents
     || event.senderFrame !== mainWindow.webContents.mainFrame

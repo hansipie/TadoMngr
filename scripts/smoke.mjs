@@ -25,6 +25,16 @@ try {
     methods: [...document.querySelectorAll('input[name="method"]')].map(input => input.value),
     csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]').content,
     unauthorizedCommand: await window.tado.command(42, 'CLASSIC', 7, {action:'invalid'}),
+    // Theme: "system" by default; forcing dark switches the page's prefers-color-scheme; an unknown value is refused.
+    themeDefault: (await window.tado.theme()).value.theme,
+    themePicker: document.getElementById('theme').value,
+    themeDark: (await window.tado.themeSet('dark')).value.theme,
+    darkPage: await new Promise(resolve => setTimeout(() => resolve(matchMedia('(prefers-color-scheme: dark)').matches
+      && getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), 200)),
+    themeLight: (await window.tado.themeSet('light')).value.theme,
+    lightPage: await new Promise(resolve => setTimeout(() => resolve(!matchMedia('(prefers-color-scheme: dark)').matches), 200)),
+    themeInvalid: await window.tado.themeSet('neon'),
+    themeKept: (await window.tado.theme()).value.theme,
     // The page's scripts share one global scope: a name declared twice stops a whole script. One function of each.
     scripts: [typeof renderRooms, typeof updateHistoryCost, typeof renderQuota]
   }))()`);
@@ -34,7 +44,7 @@ try {
   assert.equal(result.nodeAvailable, false);
   assert.deepEqual(result.bridge, ['about', 'autopilot', 'autopilotSet', 'background', 'backgroundSet', 'command', 'connectivity', 'copySchedules', 'deviceStart', 'deviceWait', 'estimate', 'featureRead', 'featureWrite',
     'history', 'homeAction', 'homes', 'identify', 'live', 'localDiscover', 'localForget', 'localPair', 'localStart', 'localStatus', 'login', 'logout', 'onEvent', 'quota',
-    'reconcile', 'reconcileDone', 'schedule', 'setReserve', 'snapshot', 'startup', 'status']);
+    'reconcile', 'reconcileDone', 'schedule', 'setReserve', 'snapshot', 'startup', 'status', 'theme', 'themeSet']);
   assert.equal(result.aboutButton, 'À propos');
   assert.equal(result.about.value.name, 'Tado° Manager');
   assert.equal(result.about.value.credit, 'ansicode');
@@ -48,6 +58,16 @@ try {
   assert.equal(result.unauthorizedCommand.ok, false);
   assert.equal(result.unauthorizedCommand.error.code, 'INVALID_COMMAND');
   assert.ok(result.csp.includes("connect-src 'none'"));
+  assert.equal(result.themeDefault, 'system');
+  assert.equal(result.themePicker, 'system');
+  assert.equal(result.themeDark, 'dark');
+  assert.equal(result.darkPage, '#141b1c');
+  assert.equal(result.themeLight, 'light');
+  assert.equal(result.lightPage, true);
+  assert.equal(result.themeInvalid.ok, false);
+  assert.equal(result.themeInvalid.error.code, 'INVALID_PARAMETER');
+  assert.equal(result.themeKept, 'light');
+  assert.equal(JSON.parse((await import('node:fs')).readFileSync((await import('node:path')).join(app.getPath('userData'), 'ui-settings.json'), 'utf8')).theme, 'light');
   assert.deepEqual(result.scripts, ['function', 'function', 'function'], 'a page script did not load');
   const prefs = win.webContents.getLastWebPreferences();
   assert.equal(prefs.sandbox, true);
@@ -56,7 +76,7 @@ try {
   assert.equal(prefs.webSecurity, true);
   const external = await win.webContents.executeJavaScript("window.open('https://unused.invalid') === null");
   assert.equal(external, true);
-  console.log('SMOKE_OK: real Electron window, sandbox, preload, IPC, CSP and popup blocking.');
+  console.log('SMOKE_OK: real Electron window, sandbox, preload, IPC, CSP, popup blocking and theme.');
   app.exit(0);
 } catch (error) {
   console.error(error);
