@@ -131,7 +131,7 @@
       <div id="history-rooms"></div>
     </section>
     <details id="autopilot" hidden>
-      <summary><span class="ap-title">Mode local (HomeKit)</span> <span id="ap-state" class="pill"></span></summary>
+      <summary><span class="ap-title">Paramètres</span> <span id="ap-state" class="pill"></span></summary>
       <div class="ap-body">
         <fieldset id="ap-bridge">
           <legend>Bridge HomeKit</legend>
@@ -145,8 +145,12 @@
         <fieldset id="ap-relay">
           <legend>En cas de coupure d’internet</legend>
           <label><input type="checkbox" id="ap-failover"> Prendre le relais en local si internet est coupé</label>
+          <p class="hint">Tado° Manager vérifie chaque minute qu’il joint tado°, sans consommer de quota.</p>
+        </fieldset>
+        <fieldset id="ap-startup">
+          <legend>Ouverture de session</legend>
           <label><input type="checkbox" id="ap-autostart"> Lancer Tado° Manager en arrière-plan à l’ouverture de session</label>
-          <p class="hint">Tado° Manager vérifie chaque minute qu’il joint tado°, sans consommer de quota. Fermer la fenêtre ne l’arrête pas : utilisez « Quitter Tado° Manager » dans l’icône de la barre.</p>
+          <p class="hint">Fermer la fenêtre ne l’arrête pas : utilisez « Quitter Tado° Manager » dans l’icône de la barre.</p>
         </fieldset>
         <fieldset id="ap-rules">
           <legend>Règles de pilotage</legend>

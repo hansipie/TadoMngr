@@ -1206,7 +1206,7 @@ async function loadAutopilot() {
       paired = status.paired && !status.problem;
     } catch { paired = false; }
   }
-  for (const id of ['ap-relay', 'ap-rules', 'ap-activity']) $(id).hidden = !paired;
+  for (const id of ['ap-relay', 'ap-startup', 'ap-rules', 'ap-activity']) $(id).hidden = !paired;
   if (!paired) {
     showLocalState('', 'Aucun bridge appairé');
     lock();
