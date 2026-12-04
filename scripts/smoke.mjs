@@ -14,7 +14,7 @@ try {
   if (win.webContents.isLoading()) await new Promise(resolve => win.webContents.once('did-finish-load', resolve));
   const result = await win.webContents.executeJavaScript(`(async () => ({
     title: document.title,
-    heading: document.querySelector('h1').textContent,
+    heading: document.querySelector('h1')?.textContent,
     loginVisible: !document.getElementById('login').hidden,
     bridge: Object.keys(window.tado).sort(),
     nodeAvailable: typeof require !== 'undefined' || typeof process !== 'undefined',
@@ -29,6 +29,7 @@ try {
     scripts: [typeof renderRooms, typeof updateHistoryCost, typeof renderQuota]
   }))()`);
   assert.equal(result.title, 'Tado° Manager');
+  assert.equal(result.heading, 'Tado° Manager');
   assert.equal(result.loginVisible, true);
   assert.equal(result.nodeAvailable, false);
   assert.deepEqual(result.bridge, ['about', 'autopilot', 'autopilotSet', 'background', 'backgroundSet', 'command', 'connectivity', 'copySchedules', 'deviceStart', 'deviceWait', 'estimate', 'featureRead', 'featureWrite',

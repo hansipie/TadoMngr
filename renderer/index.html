@@ -11,13 +11,14 @@
   <script src="quota.js" defer></script>
 </head>
 <body>
-  <header><div><span class="brand">Tado<span>°</span> Manager</span><p>Votre chauffage, sur votre bureau.</p></div>
+  <header><div><h1 class="brand">Tado<span>°</span> Manager</h1><p>Votre chauffage, sur votre bureau.</p></div>
     <div class="actions"><button id="about-open" class="link" data-free="true" aria-haspopup="dialog">À propos</button><button id="login">Se connecter avec tado°</button><button id="logout" data-free="true" hidden title="Ferme la session tado° et efface la session gardée sur cet ordinateur">Se déconnecter</button></div>
   </header>
   <dialog id="about" aria-labelledby="about-title">
     <p class="brand" id="about-title">Tado<span>°</span> Manager</p>
     <p id="about-version">Version —</p>
     <p class="hint">Pilotage du chauffage tado°, en ligne ou en local (HomeKit).</p>
+    <p class="hint">Client indépendant · Chauffage classique et tado° X · Consignes en °C</p>
     <p>Crédit : <strong id="about-credit">ansicode</strong></p>
     <form method="dialog"><button id="about-close" class="primary" data-free="true">Fermer</button></form>
   </dialog>
@@ -29,8 +30,6 @@
     <form method="dialog"><button id="schedule-close" class="primary" data-free="true">Fermer</button></form>
   </dialog>
   <main>
-    <section class="intro"><h1>Un intérieur à la bonne température.</h1>
-      <p>Client indépendant · Chauffage classique et tado° X · Consignes en °C</p></section>
     <div class="toolbar" id="toolbar" hidden>
       <div class="tabs" role="tablist" aria-label="Vue">
         <button id="tab-rooms" role="tab" aria-selected="true" aria-controls="rooms">Pièces</button>
