@@ -19,7 +19,58 @@ function age(t, now = Date.now()) {
   return 'le ' + new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 }
 
-function room(r) {
+/* Small chart of the last hours (src/dashboard.mjs, CURVE_HOURS): heating periods as bands (stronger demand, darker
+   band), the setpoint as a dashed step, the measured temperature as a line, broken where no value was recorded. */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const W = 400, H = 70, LEFT = 30, TOP = 6, BOTTOM = 16, GAP_MS = 30 * 60000;
+function svg(tag, attrs, parent) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  parent?.append(el);
+  return el;
+}
+const hour = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+function chart(curve, span, name) {
+  const values = [...curve.temperature.map(p => p[1]), ...curve.target.map(i => i.value).filter(Number.isFinite)];
+  let lo = values.length ? Math.min(...values) : 18, hi = values.length ? Math.max(...values) : 22;
+  if (hi - lo < 2) { const mid = (hi + lo) / 2; lo = mid - 1; hi = mid + 1; }
+  lo = Math.floor(lo); hi = Math.ceil(hi);
+  const pw = W - LEFT, ph = H - TOP - BOTTOM;
+  const x = t => LEFT + ((t - span.from) / (span.to - span.from)) * pw;
+  const y = v => TOP + (1 - (v - lo) / (hi - lo)) * ph;
+  const temps = curve.temperature.map(p => p[1]);
+  const label = `${name}, ${curve.source === 'cloud' ? 'rapport tado° du jour' : 'valeurs du bridge'} : `
+    + (temps.length ? `de ${celsius(Math.min(...temps))} à ${celsius(Math.max(...temps))}` : 'pas de température')
+    + `, chauffe pendant ${Math.round(curve.heat.reduce((s, i) => s + i.to - i.from, 0) / 60000)} min`;
+  const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'dash-chart', role: 'img', 'aria-label': label });
+  for (const i of curve.heat) {
+    const band = svg('rect', { x: x(i.from), y: TOP, width: Math.max(x(i.to) - x(i.from), 1), height: ph, class: `heat level-${Math.min(i.value, 3)}` }, root);
+    svg('title', {}, band).textContent = `Chauffe ${hour(i.from)}–${hour(i.to)}`;
+  }
+  for (const v of [lo, hi]) {
+    svg('line', { x1: LEFT, x2: W, y1: y(v), y2: y(v), class: 'grid' }, root);
+    svg('text', { x: LEFT - 4, y: y(v) + 3.5, 'text-anchor': 'end', class: 'tick' }, root).textContent = v + '°';
+  }
+  // Hour marks every 3 hours, on the hour.
+  const first = new Date(span.from); first.setMinutes(0, 0, 0);
+  for (let t = first.getTime() + 3600000; t < span.to; t += 3600000) {
+    if (new Date(t).getHours() % 3) continue;
+    svg('line', { x1: x(t), x2: x(t), y1: TOP, y2: TOP + ph, class: 'grid' }, root);
+    svg('text', { x: x(t), y: H - 3, 'text-anchor': 'middle', class: 'tick' }, root).textContent = new Date(t).getHours() + 'h';
+  }
+  let target = '';
+  for (const i of curve.target) if (Number.isFinite(i.value)) target += `M${x(i.from).toFixed(1)} ${y(i.value).toFixed(1)}H${x(i.to).toFixed(1)}`;
+  if (target) svg('path', { d: target, class: 'target' }, root);
+  let line = '', prev = null;
+  for (const [t, v] of curve.temperature) {
+    line += (prev === null || t - prev > GAP_MS ? 'M' : 'L') + x(t).toFixed(1) + ' ' + y(v).toFixed(1);
+    prev = t;
+  }
+  if (line) svg('path', { d: line, class: 'temp' }, root);
+  return root;
+}
+
+function room(r, span) {
   const li = node('li', undefined, 'dash-room' + (r.online ? '' : ' offline') + (r.power === 'OFF' ? ' off' : ''));
   const name = node('span', r.name, 'dash-name');
   const temp = node('span', celsius(r.current), 'dash-temp');
@@ -29,6 +80,7 @@ function room(r) {
   const state = node('span', !r.online ? 'Hors ligne' : r.heating ? 'Chauffe' : '', 'dash-state');
   if (r.online && r.heating) state.dataset.tone = 'heat';
   li.append(name, temp, target, humidity, state);
+  if (r.curve && span) li.append(chart(r.curve, span, r.name));
   li.setAttribute('aria-label', `${r.name} : ${celsius(r.current)}, ${r.power === 'OFF' ? 'éteint' : 'consigne ' + setpoint(r.target)}`
     + (Number.isFinite(r.humidity) ? `, humidité ${Math.round(r.humidity)} %` : '') + (!r.online ? ', hors ligne' : r.heating ? ', chauffe' : ''));
   return li;
@@ -51,7 +103,18 @@ function render(s = current) {
   $('dash-presence').textContent = s.presence === 'away' ? 'Présence : maison en mode absent' : 'Présence : à la maison';
   $('dash-presence').dataset.tone = s.presence ?? '';
   $('dash-empty').hidden = s.ready;
-  $('dash-rooms').replaceChildren(...s.rooms.map(room));
+  $('dash-rooms').replaceChildren(...s.rooms.map(r => room(r, s.span)));
+  // The legend says where the curves come from; without any, how to get them (no request is made for them).
+  const drawn = s.rooms.filter(r => r.curve);
+  $('dash-legend').hidden = !drawn.length;
+  $('dash-curves-note').hidden = !s.ready || drawn.length === s.rooms.length;
+  $('dash-curves-note').textContent = drawn.length
+    ? 'Pas de courbe pour les autres pièces : aucune valeur enregistrée sur cette période.'
+    : 'Pas de courbe pour l’instant : elles viennent des valeurs du bridge, que Tado° Manager enregistre au fil de l’eau, '
+      + 'ou de l’Historique du jour, une fois chargé dans la fenêtre principale.';
+  const sources = new Set(drawn.map(r => r.curve.source));
+  $('dash-legend-source').textContent = (s.span ? `${Math.round((s.span.to - s.span.from) / 3600000)} dernières heures · ` : '')
+    + [sources.has('bridge') ? 'valeurs du bridge' : null, sources.has('cloud') ? 'rapport tado° du jour' : null].filter(Boolean).join(' et ');
   $('dash-alerts').replaceChildren(...s.alerts.map(text => node('li', text)));
   $('dash-quota').hidden = !s.quota || s.quota.alert;
   if (s.quota) $('dash-quota').textContent = s.quota.text;

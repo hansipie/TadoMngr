@@ -11,7 +11,7 @@ const finite = value => (Number.isFinite(value) ? value : null);
 /* reading: { homeId, generation, name, mode, at, rooms } or null. live: { source, updatedAt, rooms } or null.
    settle: Map of "homeId:roomId" to the time until which the bridge's power and setpoint are ignored. */
 export function summary({ reading, live = null, mode = null, outage = false, status = '', quota = null,
-  settle = new Map(), now = Date.now() }) {
+  settle = new Map(), curveMap = new Map(), span = null, now = Date.now() }) {
   const base = { ready: !!reading, mode, outage, status, quota: quotaLine(mode === 'cloud' ? quota : null, now) };
   if (!reading) return { ...base, home: null, readAt: null, live: null, presence: null, rooms: [], alerts: base.quota?.alert ? [base.quota.text] : [] };
   const patches = new Map((live?.source ? live.rooms : []).map(p => [p.id, p]));
@@ -21,7 +21,7 @@ export function summary({ reading, live = null, mode = null, outage = false, sta
       online: room.online !== false, current: finite(room.current), humidity: finite(room.humidity),
       target: finite(room.target), power: room.power ?? null, lowBattery: room.lowBattery ?? null,
       heating: room.heating ?? (Number.isFinite(room.heatingPower) ? room.heatingPower > 0 : null),
-      manual: room.manual ?? null,
+      manual: room.manual ?? null, curve: curveMap.get(room.id) ?? null,
     };
     const patch = patches.get(room.id);
     // An offline reading from the bridge never hides the last cloud values (same rule as the main window).
@@ -43,9 +43,37 @@ export function summary({ reading, live = null, mode = null, outage = false, sta
   const battery = rooms.filter(r => r.lowBattery === true);
   if (battery.length) alerts.push(`Pile faible : ${names(battery)}`);
   if (base.quota?.alert) alerts.push(base.quota.text);
-  return { ...base, home: reading.name || `Maison ${reading.homeId}`, readAt: reading.at,
+  return { ...base, home: reading.name || `Maison ${reading.homeId}`, readAt: reading.at, span,
     live: live?.source ? { source: live.source, updatedAt: live.updatedAt ?? null } : null,
     presence: away.length ? (away.includes(true) ? 'away' : 'home') : null, rooms, alerts };
+}
+
+/* Curves of the last hours, per room: measured temperature, setpoint and heating, cut to [from, to].
+   local: the day reports of the history Tado° Manager records from the bridge (one per day the window covers,
+   oldest first). cloud: today's tado° report, when the main window has already loaded it (no request here).
+   The recorded history comes first; the cloud report only fills a room without any recorded temperature. */
+export const CURVE_HOURS = 12;
+export function curves({ rooms, local = [], cloud = [], from, to }) {
+  const result = new Map();
+  for (const room of rooms) {
+    const own = cut(local.map(day => day?.find(r => r.id === room.id)).filter(Boolean), from, to);
+    const report = cloud.find(r => r.id === room.id && !r.error);
+    const curve = own.temperature.length ? { ...own, source: 'bridge' }
+      : report ? { ...cut([report], from, to), source: 'cloud' } : null;
+    if (curve && (curve.temperature.length || curve.heat.length)) result.set(room.id, curve);
+  }
+  return result;
+}
+function cut(reports, from, to) {
+  const intervals = key => reports.flatMap(r => (Array.isArray(r[key]) ? r[key] : []))
+    .filter(i => i.to > from && i.from < to && i.value !== undefined)
+    .map(i => ({ from: Math.max(i.from, from), to: Math.min(i.to, to), value: i.value }));
+  return {
+    temperature: reports.flatMap(r => (Array.isArray(r.temperature) ? r.temperature : []))
+      .filter(([t, v]) => t >= from && t <= to && Number.isFinite(v)).sort((a, b) => a[0] - b[0]),
+    target: intervals('target'),
+    heat: intervals('heat').filter(i => i.value > 0),
+  };
 }
 
 const clock = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { quotaLine, summary } from '../src/dashboard.mjs';
+import { curves, quotaLine, summary } from '../src/dashboard.mjs';
 
 const NOW = 1_800_000_000_000;
 const cloudRoom = (over = {}) => ({ id: 1, name: 'Salon', type: 'HEATING', online: true, current: 20.5, humidity: 48,
@@ -75,4 +75,26 @@ test('the quota is shown in cloud mode only, with an alert when exhausted or dow
   const s = summary({ reading: reading([cloudRoom()]), mode: 'cloud', quota: { remaining: 5, reserve: 10 }, now: NOW });
   assert.deepEqual(s.alerts, ['Quota tado° : 5 requêtes restantes aujourd’hui']);
   assert.equal(summary({ reading: reading([cloudRoom()]), mode: 'local', quota: { remaining: 5, reserve: 10 }, now: NOW }).quota, null);
+});
+
+test('curves: the recorded history across midnight, cut to the window, the cloud report only as a fallback', () => {
+  const H = 3600000, from = NOW - 12 * H, to = NOW;
+  const yesterday = [{ id: 1, temperature: [[from - H, 18], [from + H, 19]], target: [{ from: from - 2 * H, to: from + 2 * H, value: 20 }],
+    heat: [{ from: from - H, to: from + H, value: 2 }, { from: from + H, to: from + 2 * H, value: 0 }] }];
+  const today = [{ id: 1, temperature: [[NOW - H, 20.5]], target: [{ from: NOW - 2 * H, to: NOW + H, value: null }], heat: [] },
+    { id: 2, temperature: [], target: [], heat: [] }];
+  const cloud = [{ id: 2, temperature: [[NOW - 3 * H, 17]], target: [], heat: [{ from: NOW - 4 * H, to: NOW - 3 * H, value: 3 }] },
+    { id: 3, error: 'HTTP_ERROR' }];
+  const map = curves({ rooms: [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }], local: [yesterday, today], cloud, from, to });
+  assert.deepEqual(map.get(1), { source: 'bridge', temperature: [[from + H, 19], [NOW - H, 20.5]],
+    target: [{ from, to: from + 2 * H, value: 20 }, { from: NOW - 2 * H, to: NOW, value: null }],
+    heat: [{ from, to: from + H, value: 2 }] });
+  assert.equal(map.get(2).source, 'cloud');
+  assert.deepEqual(map.get(2).heat, [{ from: NOW - 4 * H, to: NOW - 3 * H, value: 3 }]);
+  assert.equal(map.has(3), false);
+  assert.equal(map.has(4), false);
+  const s = summary({ reading: reading([cloudRoom(), cloudRoom({ id: 9, name: 'Cave' })]), curveMap: map, span: { from, to }, now: NOW });
+  assert.equal(s.rooms[0].curve.source, 'bridge');
+  assert.equal(s.rooms[1].curve, null);
+  assert.deepEqual(s.span, { from, to });
 });
