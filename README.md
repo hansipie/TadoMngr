@@ -54,6 +54,7 @@ Une session graphique et les bibliothèques système requises par Electron sont 
 6. **Toute la maison** : sous les pièces, quatre boutons agissent sur toutes les pièces, avec confirmation : *Passer en mode absent* (ou *présent*), *Programme* (toutes les pièces reprennent leur programme), *Boost* (toutes les pièces au maximum pendant 30 minutes) et *OFF* (tout éteindre). Après l’action, les pièces sont relues au bout de quelques secondes.
 7. **Onglet Appareils** : les appareils de chaque pièce (type, référence et numéro de série, appareil principal, en ligne ou hors ligne depuis…, pile, verrouillage enfant, firmware), sans requête supplémentaire pour une maison classique. **Faire clignoter** fait s’identifier un appareil (LED ou écran) pour le repérer, en une requête, sans confirmation. En local, l’onglet donne les numéros de série et indique s’ils sont joignables en HomeKit ; tado° X ne fournit pas cette liste.
 8. Cliquer sur **Actualiser** pour vérifier l’état. Aucun polling automatique de l’API tado°, afin de limiter les appels. Avec un bridge V3+ appairé, les cartes se mettent à jour en temps réel par HomeKit (voir *Temps réel* plus bas).
+9. **Thème** : le menu *Thème*, en haut à droite, choisit l’apparence : *Système* (par défaut, suit le mode clair ou sombre du système, y compris quand il change), *Clair* ou *Sombre*. Le choix est gardé d’une session à l’autre (`ui-settings.json` dans le dossier de données) et s’applique aussi aux boîtes de dialogue natives.
 
 ### Mode local (HomeKit), sans internet
 
