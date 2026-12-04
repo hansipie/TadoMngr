@@ -1,58 +1,12 @@
 /* No network or credentials here: only the narrowly scoped preload API. */
 const $ = id => document.getElementById(id);
 let homes = [], activeHome = null, rooms = [], busy = false, localMode = false;
-const messages = {
-  NOT_CONNECTED: 'Connectez-vous à tado°.', LOGIN_REQUIRED: 'Votre session a expiré. Reconnectez-vous.',
-  LOGIN_CANCELLED: 'Connexion annulée.', LOGIN_DENIED: 'Connexion refusée par tado°.',
-  INVALID_CALLBACK: 'Réponse de connexion invalide ou expirée.', LOGIN_TIMEOUT: 'Délai de connexion dépassé.',
-  LOGIN_LOAD_FAILED: 'Impossible de charger la page de connexion.',
-  INVALID_DEVICE_RESPONSE: 'Réponse inattendue de tado° pour le code d’appareil. Réessayez plus tard.',
-  BUSY: 'Une opération est déjà en cours.',
-  NETWORK_ERROR: 'Connexion réseau impossible.',
-  TIMEOUT: 'Délai dépassé : tado° n’a pas répondu.',
-  RATE_LIMITED: 'Quota API atteint. Attendez avant de réessayer.',
-  HTTP_ERROR: 'La requête a été refusée par tado°.',
-  INVALID_TEMPERATURE: 'Consigne hors limites ou pas de température incorrect.',
-  INVALID_DURATION: 'Durée invalide (entre une minute et 24 heures).',
-  INVALID_HOME_CLAIMS: 'La liste des maisons est absente du jeton. Cette version nécessite une adaptation.',
-  ROOM_NOT_CONTROLLABLE: 'Pièce hors ligne, non prise en charge ou capacités inconnues.',
-  HOME_NOT_ALLOWED: 'Maison inaccessible avec cette session.',
-  SESSION_CHANGED: 'La session a changé. Reconnectez-vous.',
-  INVALID_PIN: 'Code d’appairage invalide : 8 chiffres, au format 123-45-678.',
-  INVALID_ADDRESS: 'Adresse invalide : seule une adresse du réseau local (192.168.x.x, 10.x.x.x…) et un port sont acceptés.',
-  LOCAL_BRIDGE_UNKNOWN: 'Bridge introuvable : relancez la recherche.',
-  LOCAL_PAIRING_FAILED: 'Appairage refusé : code incorrect, ou bridge encore appairé à un autre contrôleur HomeKit.',
-  LOCAL_ALREADY_PAIRED: 'Un bridge est déjà appairé. Oubliez-le d’abord.',
-  LOCAL_NOT_PAIRED: 'Aucun bridge appairé.',
-  LOCAL_NOT_CONNECTED: 'Mode local non connecté.',
-  LOCAL_UNREACHABLE: 'Bridge injoignable sur le réseau local. Vérifiez qu’il est allumé et sur le même réseau.',
-  LOCAL_WRITE_FAILED: 'Le bridge a refusé ou n’a pas confirmé la commande. Actualisez avant de réessayer.',
-  LOCAL_INVALID_RESPONSE: 'Réponse HomeKit inattendue du bridge.',
-  LOCAL_UNSUPPORTED: 'Fonction indisponible en mode local.',
-  LOCAL_RESUME_UNSUPPORTED: 'Ce thermostat ne propose pas de mode automatique en HomeKit.',
-  LOCAL_GENERATION: 'Le mode local ne prend en charge que les maisons tado° classiques (bridge V3+).',
-  LOCAL_STORAGE_UNAVAILABLE: 'Aucun trousseau sécurisé disponible (GNOME Keyring, KWallet…) : l’appairage ne peut pas être enregistré chiffré.',
-  LOCAL_STORAGE_CORRUPT: 'Appairage enregistré illisible (trousseau changé ?). Oubliez le bridge puis appairez-le de nouveau.',
-  LOCAL_STORAGE_FAILED: 'Impossible d’enregistrer l’appairage.',
-  LOCAL_MAP_REQUIRED: 'Affichez d’abord les pièces de cette maison pour relier le bridge à ses pièces.',
-  SNAPSHOT_REQUIRED: 'Affichez d’abord les pièces de cette maison.',
-  INVALID_SCHEDULE: 'Programme tado° inattendu : copie refusée pour ne rien deviner.',
-  INVALID_RESPONSE: 'Réponse de tado° dans un format inattendu.', INVALID_JSON: 'Réponse de tado° illisible.',
-  INVALID_TOKEN: 'Session tado° enregistrée inutilisable. Reconnectez-vous.',
-  CLASSIC_ONLY: 'Fonction disponible seulement pour les maisons tado° classiques.',
-  DEVICE_NOT_ALLOWED: 'Appareil inaccessible avec cette session.',
-  UNSUPPORTED_DEVICE_ACTION: 'Action non prise en charge par cet appareil.',
-  INVALID_AC_MODE: 'Mode de climatisation non pris en charge par cette pièce.',
-  INVALID_AC_OPTION: 'Réglage de climatisation non pris en charge par cette pièce.',
-  SCHEDULE_NOT_LOADED: 'Programme tado° pas encore chargé. Actualisez puis réessayez.',
-  TIMETABLE_NOT_LOADED: 'Programme tado° pas encore chargé. Actualisez puis réessayez.',
-  LOCAL_EVENTS_FAILED: 'Le bridge refuse les mises à jour en temps réel : ses valeurs sont relues périodiquement.',
-  INTERNAL_ERROR: 'Erreur interne de Tado° Manager. Le détail est écrit dans le terminal qui l’a lancé.',
-};
+/* What the page says for an error code: its text in the interface language (renderer/i18n.js), or undefined when the
+   code has none. */
+const message = code => (code && hasText('error.' + code) ? t('error.' + code) : undefined);
 /* The calls that send a command to tado° (the same list as the main process's quota). When one fails on the way,
    tado° may still have applied it: only then does the message say so. */
 const SENDS_COMMAND = new Set(['command', 'homeAction', 'identify']);
-const MAYBE_APPLIED = ' La commande a peut-être été appliquée : actualisez avant de la renvoyer.';
 /* What the page says for an error. A code without its own text shows the code, so it can be reported; an INVALID_…
    one is a request Tado° Manager refused itself before sending (a bug, not a tado° answer). An exception of the page
    itself (no code) shows its type and message: they hold no account data. */
@@ -60,11 +14,11 @@ function errorText(error) {
   const code = error?.message ?? '';
   if (!/^[A-Z][A-Z_]+$/.test(code)) {
     console.error(error);
-    return 'Erreur dans l’interface de Tado° Manager : ' + `${error?.name ?? 'Error'}: ${code}`.slice(0, 200) + '.';
+    return t('error.page', { detail: `${error?.name ?? 'Error'}: ${code}`.slice(0, 200) });
   }
-  if (messages[code]) return messages[code] + (error.command && ['NETWORK_ERROR', 'TIMEOUT'].includes(code) ? MAYBE_APPLIED : '');
-  if (code.startsWith('INVALID_')) return `Demande refusée par Tado° Manager avant tout envoi à tado° (code ${code}).`;
-  return `Réponse inattendue (code ${code}). Réessayez après avoir vérifié votre connexion.`;
+  if (message(code)) return message(code) + (error.command && ['NETWORK_ERROR', 'TIMEOUT'].includes(code) ? t('error.maybeApplied') : '');
+  if (code.startsWith('INVALID_')) return t('error.refused', { code });
+  return t('error.unexpected', { code });
 }
 function say(text, error = false) { $('message').textContent = text; $('message').className = error ? 'error' : ''; }
 /* Bumped by a sign-out, which stays possible while an operation runs: that operation is abandoned, and nothing it
@@ -94,7 +48,7 @@ async function run(work) {
     const detail = error.detail;
     say(errorText(error)
       + (detail?.status ? ' (HTTP ' + detail.status + ')' : '')
-      + (detail?.retryAfter != null ? ' Réessai après ' + detail.retryAfter + ' s.' : ''), true);
+      + (detail?.retryAfter != null ? t('error.retryAfter', { seconds: detail.retryAfter }) : ''), true);
   } finally { if (at === epoch) { busy = false; lock(); } }
 }
 function lock() {
@@ -111,11 +65,14 @@ function node(tag, text, className) {
   if (className) el.className = className;
   return el;
 }
-function numeric(value) { return Number.isFinite(value) ? value.toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : '—'; }
+function numeric(value) { return Number.isFinite(value) ? value.toLocaleString(locale(), { maximumFractionDigits: 1 }) : '—'; }
 const knownAway = new Map();
+// When the rooms were last read (the status bar says it).
+let updatedAt = null;
+const showUpdated = () => { $('updated').textContent = updatedAt ? t('status.updated', { time: new Date(updatedAt).toLocaleTimeString(locale()) }) : ''; };
 async function refresh() {
   if (!activeHome) return;
-  say('Lecture des pièces…');
+  say(t('rooms.reading'));
   rooms = await call('snapshot', activeHome.id, activeHome.generation);
   // Rooms just commanded: what the command set stands, even against a reading that still gives the old state; where
   // the command left the values unknown, the reading gives them.
@@ -135,8 +92,8 @@ async function refresh() {
   else if (rooms.some(r => r.away != null)) knownAway.set(activeHome.id, rooms.some(r => r.away === true));
   renderRooms();
   updateHistoryCost(); void updateCosts();
-  $('updated').textContent = 'Mis à jour à ' + new Date().toLocaleTimeString('fr-FR');
-  say(rooms.length ? '' : 'Aucune pièce trouvée.');
+  updatedAt = Date.now(); showUpdated();
+  say(rooms.length ? '' : t('rooms.none'));
   // A cloud reading can be older than what the bridge has pushed since: the live values stay on top.
   await pullLive();
   await updateCopy();
@@ -231,15 +188,17 @@ function applyLive({ source, updatedAt, rooms: values }) {
     }
   }
 }
+// The last values shown, so that a change of language can write them again.
+let liveShown = [null, null];
 function showLive(source, updatedAt) {
+  liveShown = [source, updatedAt];
   const pill = $('sb-live');
   pill.hidden = !source;
   if (!source) return;
   pill.dataset.tone = 'live';
-  pill.textContent = source === 'events' ? 'Temps réel' : 'Quasi temps réel';
-  pill.title = (source === 'events' ? 'Valeurs poussées par le bridge en HomeKit, sans quota tado°.'
-    : 'Valeurs lues sur le bridge en HomeKit toutes les 30 s, sans quota tado°.')
-    + (updatedAt ? ' Dernière valeur reçue à ' + new Date(updatedAt).toLocaleTimeString('fr-FR') + '.' : '');
+  pill.textContent = source === 'events' ? t('live.events') : t('live.polling');
+  pill.title = (source === 'events' ? t('live.eventsTitle') : t('live.pollingTitle'))
+    + (updatedAt ? t('live.last', { time: new Date(updatedAt).toLocaleTimeString(locale()) }) : '');
 }
 
 /* Programme copy for the local mode: offered in cloud mode, for a classic home, once a bridge is paired. */
@@ -254,17 +213,17 @@ async function updateCopy() {
   let cost = '';
   try {
     const c = await call('estimate', 'copy', [activeHome.id]);
-    cost = ` · coût ${c.atLeast ? 'au moins ' : '≈ '}${c.requests} requête${c.requests > 1 ? 's' : ''}`;
+    cost = t('ap.copyCost', { atLeast: c.atLeast, n: c.requests });
   } catch { /* informative only */ }
   $('copy-info').textContent = (home?.copiedAt
-    ? `Copie du ${new Date(home.copiedAt).toLocaleString('fr-FR')} (${home.programmes} pièce${home.programmes > 1 ? 's' : ''})`
-    : 'Aucune copie des programmes') + cost;
+    ? t('ap.copyDone', { date: new Date(home.copiedAt).toLocaleString(locale()), n: home.programmes })
+    : t('ap.copyNone')) + cost;
 }
 $('copy-schedules').addEventListener('click', () => run(async () => {
-  say('Copie des programmes tado° pour le mode local…');
+  say(t('ap.copying'));
   const result = await call('copySchedules', activeHome.id);
-  say(`Programmes copiés pour ${result.rooms} pièce${result.rooms > 1 ? 's' : ''}.`
-    + (result.failed.length ? ` Non copiés : ${result.failed.join(', ')}.` : ''), result.failed.length > 0);
+  say(t('ap.copied', { n: result.rooms })
+    + (result.failed.length ? t('ap.notCopied', { list: result.failed.join(', ') }) : ''), result.failed.length > 0);
   await updateCopy();
 }));
 async function loadHomes() {
@@ -282,21 +241,22 @@ async function loadHomes() {
   }));
   activeHome = homes[0] ?? null;
   $('toolbar').hidden = !activeHome; $('statusbar').hidden = !activeHome;
-  if (!activeHome) { $('rooms').replaceChildren(); say('Aucune maison accessible.'); return; }
-  $('generation').textContent = activeHome.generation === 'LINE_X' ? 'tado° X' : 'Classique';
+  if (!activeHome) { $('rooms').replaceChildren(); say(t('homes.none')); return; }
+  showGeneration();
   await refresh();
 }
-const HOMEKIT_MODES = { HEAT: 'HomeKit : chauffe', AUTO: 'HomeKit : automatique', OFF: 'HomeKit : arrêt', COOL: 'HomeKit : froid' };
-const badgeText = room => (!room.online ? 'Hors ligne' : room.local ? HOMEKIT_MODES[room.homekitMode] ?? 'HomeKit'
-  : room.manual ? manualText(room) : room.away ? 'Absent' : 'Programme automatique');
+const showGeneration = () => { $('generation').textContent = !activeHome ? '' : activeHome.generation === 'LINE_X' ? 'tado° X' : t('status.classic'); };
+const HOMEKIT_MODES = ['HEAT', 'AUTO', 'OFF', 'COOL'];
+const badgeText = room => (!room.online ? t('room.offline') : room.local ? (HOMEKIT_MODES.includes(room.homekitMode) ? t('homekit.' + room.homekitMode) : 'HomeKit')
+  : room.manual ? manualText(room) : room.away ? t('room.away') : t('room.schedule'));
 // A manual command, with its end when tado° gives it; a setpoint at the room's maximum is a boost.
 function manualText(room) {
   const boost = room.power !== 'OFF' && Number.isFinite(room.target) && Number.isFinite(room.scale?.max) && room.target >= room.scale.max;
-  const until = Number.isFinite(room.until) && room.until > Date.now() ? ' jusqu’à ' + clockTime(room.until) : '';
-  return (boost ? 'Boost' : room.power === 'OFF' ? 'Éteint' : 'Commande manuelle') + until;
+  const until = Number.isFinite(room.until) && room.until > Date.now() ? t('room.until', { time: clockTime(room.until) }) : '';
+  return (boost ? t('room.boost') : room.power === 'OFF' ? t('room.off') : t('room.manual')) + until;
 }
-const detailsText = room => 'Humidité ' + numeric(room.humidity) + ' % · Consigne '
-  + (room.power === 'OFF' ? 'OFF' : numeric(room.target) + ' °C') + (room.heating ? ' · Chauffe en cours' : '');
+const detailsText = room => t('room.details', { humidity: numeric(room.humidity),
+  target: room.power === 'OFF' ? 'OFF' : numeric(room.target) + ' °C' }) + (room.heating ? t('room.heatingNow') : '');
 /* Heating intensity in three states. In the cloud, from the power tado° asks of the room's valves; over HomeKit,
    which gives no power, only whether the room heats. 0: no heating, 1: moderate (up to 50 %), 2: strong (above 50 %).
    null: unknown, no icon. */
@@ -305,7 +265,6 @@ function heatLevel(room) {
   if (Number.isFinite(room.heatingPower)) return room.heatingPower === 0 ? 0 : room.heatingPower <= 50 ? 1 : 2;
   return room.heating === true ? 1 : room.heating === false ? 0 : null;
 }
-const HEAT_TITLES = ['Pas de chauffe', 'Chauffe modérée', 'Chauffe forte'];
 const FLAME = 'M12 2.5c.4 3.2 2.6 4.9 4.3 7.1A7.1 7.1 0 1 1 5.3 11c.8-1.6 2.2-2.6 2.5-4.6 1.5 1.1 2.3 2.6 2.4 4.2C11.8 8.6 12.5 5.6 12 2.5z';
 const CORE = 'M12 12.6c1.3 1.4 2.6 2.6 2.6 4.4a2.6 2.6 0 0 1-5.2 0c0-1.3.7-2.1 1.5-2.8.3.6.7 1 1.1 1.1-.2-.9-.3-1.7 0-2.7z';
 function heatIcon(room) {
@@ -313,8 +272,8 @@ function heatIcon(room) {
   const wrap = node('span', undefined, 'heat');
   if (level === null) { wrap.hidden = true; return wrap; }
   wrap.dataset.level = String(level);
-  const title = HEAT_TITLES[level] + (Number.isFinite(room.heatingPower) && room.power !== 'OFF' ? ` (${room.heatingPower} %)`
-    : level === 1 && room.local ? ' (intensité non fournie en HomeKit)' : '');
+  const title = t('heat.' + level) + (Number.isFinite(room.heatingPower) && room.power !== 'OFF' ? ` (${room.heatingPower} %)`
+    : level === 1 && room.local ? t('heat.noIntensity') : '');
   wrap.title = title;
   wrap.setAttribute('role', 'img');
   wrap.setAttribute('aria-label', title);
@@ -445,7 +404,7 @@ function createKnob({ min, max, step, value, label, onEnter }) {
     number.textContent = off ? 'OFF' : numeric(current);
     unit.hidden = off;
     knob.setAttribute('aria-valuenow', String(current));
-    knob.setAttribute('aria-valuetext', off ? 'Éteint' : numeric(current) + ' °C');
+    knob.setAttribute('aria-valuetext', off ? t('room.off') : numeric(current) + ' °C');
   };
   const set = v => { off = v === 'OFF'; if (!off) current = clamp(v); show(); };
   // One move down from the minimum is OFF; one move up from OFF is the minimum.
@@ -507,7 +466,7 @@ function createKnob({ min, max, step, value, label, onEnter }) {
    value: { mode: 'TIMER', seconds } | { mode: 'NEXT_TIME_BLOCK' } | { mode: 'MANUAL' }. */
 const SPAN_NOTCH = 15, SPAN_MAX = 720, SPAN_FINITE = 0.84, SPAN_MAGNET = 0.024; // magnet: about ±20 min around the marker
 const spanRatio = minutes => minutes / SPAN_MAX * SPAN_FINITE;
-const clockTime = ms => new Date(ms).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+const clockTime = ms => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 const spanText = minutes => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ' ' + String(minutes % 60).padStart(2, '0') : ''}`);
 function createDuration({ nextBlockAt, label }) {
   const slider = node('div', undefined, 'span-slider');
@@ -541,10 +500,10 @@ function createDuration({ nextBlockAt, label }) {
     // Near an end, the label is aligned on the marker's inner side so it stays inside the card.
     marker.dataset.side = markerRatio() < 0.25 ? 'start' : markerRatio() > 0.75 ? 'end' : '';
     marker.classList.toggle('active', value.mode === 'NEXT_TIME_BLOCK');
-    markerLabel.textContent = 'Prochain créneau' + (nextMinutes !== null ? ' · ' + clockTime(nextBlockAt) : '');
-    const text = value.mode === 'MANUAL' ? 'Sans limite, jusqu’à la prochaine commande'
-      : value.mode === 'NEXT_TIME_BLOCK' ? 'Jusqu’au prochain créneau' + (nextMinutes !== null ? ` (${clockTime(nextBlockAt)})` : ' du programme')
-      : `Pendant ${spanText(value.seconds / 60)} (jusqu’à ${clockTime(Date.now() + value.seconds * 1000)})`;
+    markerLabel.textContent = t('span.next') + (nextMinutes !== null ? ' · ' + clockTime(nextBlockAt) : '');
+    const text = value.mode === 'MANUAL' ? t('span.manual')
+      : value.mode === 'NEXT_TIME_BLOCK' ? t('span.untilNext') + (nextMinutes !== null ? ` (${clockTime(nextBlockAt)})` : t('span.ofSchedule'))
+      : t('span.timer', { span: spanText(value.seconds / 60), time: clockTime(Date.now() + value.seconds * 1000) });
     readout.textContent = text;
     slider.setAttribute('aria-valuemin', '0'); slider.setAttribute('aria-valuemax', '100');
     slider.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
@@ -609,6 +568,8 @@ function createDuration({ nextBlockAt, label }) {
    the back holds the controls. The card turns back only when the form is validated (a command sent) or cancelled
    (Annuler, Échap). One card is open at a time; the hidden face is inert, so it can be neither focused nor clicked. */
 const openCard = () => $('rooms').querySelector('article.room.flipped');
+// A room's name, its number when tado° gives none.
+const roomName = room => room.name || t('room.name', { id: room.id });
 function flipCard(card, open) {
   card.classList.toggle('flipped', open);
   const front = card.querySelector('.front'), back = card.querySelector('.back');
@@ -630,65 +591,65 @@ function renderRooms() {
     paintCard(card, room);
     const inner = node('div', undefined, 'flip');
     const front = node('div', undefined, 'face front');
-    front.append(heatIcon(room), node('h2', room.name || 'Pièce ' + room.id), node('span', badgeText(room), 'badge'),
+    front.append(heatIcon(room), node('h2', roomName(room)), node('span', badgeText(room), 'badge'),
       node('p', numeric(room.current) + ' °C', 'temperature'), node('p', detailsText(room), 'details'));
-    if (room.local && room.lowBattery) front.append(node('p', 'Pile faible.', 'battery'));
+    if (room.local && room.lowBattery) front.append(node('p', t('room.lowBattery'), 'battery'));
     if (room.local) {
       front.append(node('p', room.program
-        ? 'Programme : ' + (room.program.power === 'OFF' ? 'éteint' : numeric(room.program.celsius) + ' °C')
-          + ' jusqu’à ' + (room.program.until === '00:00' ? 'minuit' : room.program.until)
-        : 'Pas de copie du programme pour cette pièce.', 'details'));
+        ? t('room.program', { setting: room.program.power === 'OFF' ? t('room.programOff') : numeric(room.program.celsius) + ' °C',
+          until: room.program.until === '00:00' ? t('room.midnight') : room.program.until })
+        : t('room.noCopy'), 'details'));
     }
     inner.append(front);
     card.append(inner);
     if (!room.controllable) {
-      front.append(node('p', 'Lecture seule : pièce hors ligne, type non pris en charge ou capacités manquantes.', 'readonly'));
+      front.append(node('p', t('room.readOnly'), 'readonly'));
       tiles.append(card); continue;
     }
     card.classList.add('controllable');
     front.tabIndex = 0;
     front.setAttribute('role', 'button');
     front.setAttribute('aria-expanded', 'false');
-    front.setAttribute('aria-label', `${room.name || 'Pièce ' + room.id} : régler le chauffage`);
-    front.append(node('p', 'Cliquer pour régler', 'flip-hint'));
+    front.setAttribute('aria-label', t('room.adjust', { name: roomName(room) }));
+    front.append(node('p', t('room.clickHint'), 'flip-hint'));
 
     const back = node('form', undefined, 'face back');
     back.noValidate = true;
     back.inert = true;
     // The room object follows the live values: the form always starts from the current setpoint.
     const current = () => (room.power === 'OFF' ? 'OFF' : Number.isFinite(room.target) ? room.target : room.scale.min);
-    const knob = createKnob({ ...room.scale, value: current(), label: `Consigne de ${room.name || 'la pièce'}`,
+    const knob = createKnob({ ...room.scale, value: current(), label: t('room.setpointOf', { name: room.name || t('room.this') }),
       onEnter: () => back.requestSubmit() });
     card.knob = knob;
     const label = node('div', undefined, 'setpoint');
-    label.append(node('span', 'Consigne', 'setpoint-title'), knob.element);
-    const span = createDuration({ nextBlockAt: room.nextBlockAt, label: `Durée de la consigne de ${room.name || 'la pièce'}` });
+    label.append(node('span', t('room.setpoint'), 'setpoint-title'), knob.element);
+    const span = createDuration({ nextBlockAt: room.nextBlockAt, label: t('room.durationOf', { name: room.name || t('room.this') }) });
     card.duration = span;
     const duration = node('div', undefined, 'duration');
-    duration.append(node('span', 'Durée', 'setpoint-title'), span.element);
+    duration.append(node('span', t('room.duration'), 'setpoint-title'), span.element);
     // Locally, the bridge applies the room's own tado° duration setting: no choice to offer.
     duration.hidden = !!room.local;
     const buttons = node('div', undefined, 'buttons');
-    // Switching off is the knob's OFF notch, validated with Appliquer: no separate button.
-    const actions = [['Appliquer', 'set', null]];
-    if (!room.local) actions.push(['Programme', 'resume', null]);
-    else if (room.resume) actions.push([room.program ? 'Programme' : 'Automatique', 'resume', null]);
+    // Switching off is the knob's OFF notch, validated with Apply: no separate button.
+    const actions = [[t('room.apply'), 'set', null]];
+    if (!room.local) actions.push([t('room.resume'), 'resume', null]);
+    else if (room.resume) actions.push([room.program ? t('room.resume') : t('room.automatic'), 'resume', null]);
     // Validating: the command is sent, and only once it is acknowledged does the card turn back.
     const send = (action, power) => run(async () => {
       if (action === 'set') power = knob.off ? 'OFF' : 'ON';
       const result = await call('command', activeHome.id, activeHome.generation, room.id,
         { action, power, temperature: knob.value, mode: span.value.mode, seconds: span.value.seconds });
-      if (result.cancelled) { say('Commande annulée.'); return; }
-      say('Commande envoyée. Actualisez pour vérifier son application.');
+      if (result.cancelled) { say(t('room.cancelled')); return; }
+      say(t('room.sent'));
       // Deliberately separate command acknowledgement from a potentially failing read: no new reading here (quota),
       // the card shows what the acknowledged command changed.
       if (acknowledged(room, action, power, knob.value)) showState(card, room);
       flipCard(card, false);
     });
     for (const [title, action, power] of actions) {
-      const button = node('button', title, title === 'Appliquer' ? 'primary' : undefined);
-      // Appliquer is the form's submit (Enter on the knob); the others send their own command.
-      button.type = title === 'Appliquer' ? 'submit' : 'button';
+      const button = node('button', title, action === 'set' ? 'primary' : undefined);
+      // Apply is the form's submit (Enter on the knob); the others send their own command.
+      button.type = action === 'set' ? 'submit' : 'button';
       if (button.type === 'button') button.addEventListener('click', () => send(action, power));
       // Programme is split: three quarters resume the programme, the last quarter only shows it (read-only).
       if (action === 'resume' && canShowSchedule(room)) {
@@ -696,9 +657,8 @@ function renderRooms() {
         const view = node('button', undefined, 'split-view');
         view.type = 'button';
         view.append(homeIcon(['M4 6h16v14H4z', 'M4 10h16', 'M8 3v5', 'M16 3v5', 'M8 14h3', 'M8 17h6']));
-        view.setAttribute('aria-label', `Voir le programme de ${room.name || 'la pièce'}`);
-        view.title = room.local ? 'Voir le programme copié (lecture seule, sans requête)'
-          : 'Voir le programme tado° (lecture seule)';
+        view.setAttribute('aria-label', t('room.viewSchedule', { name: room.name || t('room.this') }));
+        view.title = room.local ? t('room.viewCopy') : t('room.viewTado');
         view.addEventListener('click', () => run(() => showSchedule(room)));
         split.append(button, view);
         buttons.append(split);
@@ -709,12 +669,12 @@ function renderRooms() {
     back.addEventListener('submit', event => { event.preventDefault(); send('set'); });
     // Cancelling: nothing is sent, the form gets back the room's values.
     const cancel = () => { knob.value = current(); span.reset(); flipCard(card, false); };
-    const close = node('button', 'Annuler', 'cancel');
+    const close = node('button', t('common.cancel'), 'cancel');
     close.type = 'button';
     close.dataset.free = 'true';
     close.addEventListener('click', cancel);
     back.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); cancel(); } });
-    back.append(node('h2', room.name || 'Pièce ' + room.id), label, duration, buttons, close);
+    back.append(node('h2', roomName(room)), label, duration, buttons, close);
     inner.append(back);
 
     const open = () => {
@@ -738,13 +698,11 @@ function renderRooms() {
    with its zones: type, serial, role, connection, battery, firmware. In local mode, the room map stored with the
    pairing gives the serials, and the bridge says which ones it exposes over HomeKit. tado° X readings give none. */
 const DEVICE_TYPES = {
-  VA01: 'Tête thermostatique', VA02: 'Tête thermostatique', VA04: 'Tête thermostatique',
-  RU01: 'Thermostat d’ambiance', RU02: 'Thermostat d’ambiance', RU04: 'Thermostat d’ambiance',
-  SU02: 'Capteur de température', BU01: 'Boîtier de commande', BR02: 'Récepteur sans fil', BP02: 'Boîtier de commande',
-  WR01: 'Contrôle de climatisation', WR02: 'Contrôle de climatisation',
-  IB01: 'Bridge internet', GW01: 'Bridge internet', GW02: 'Bridge internet', GW03: 'Bridge internet',
+  VA01: 'valve', VA02: 'valve', VA04: 'valve', RU01: 'thermostat', RU02: 'thermostat', RU04: 'thermostat',
+  SU02: 'sensor', BU01: 'box', BR02: 'receiver', BP02: 'box', WR01: 'ac', WR02: 'ac',
+  IB01: 'bridge', GW01: 'bridge', GW02: 'bridge', GW03: 'bridge',
 };
-const deviceType = code => (code ? DEVICE_TYPES[code] ?? 'Appareil tado°' : 'Appareil tado°');
+const deviceType = code => t('device.type.' + ((code && DEVICE_TYPES[code]) || 'other'));
 function deviceRow(device, room) {
   const row = node('li', undefined, 'device');
   const head = node('div', undefined, 'device-head');
@@ -754,19 +712,19 @@ function deviceRow(device, room) {
   ref.append(node('span', [device.type, device.serial].filter(Boolean).join(' · '), 'device-serial'));
   const tags = node('div', undefined, 'device-tags');
   const tag = (text, kind) => tags.append(node('span', text, 'device-tag' + (kind ? ' ' + kind : '')));
-  if (device.leader) tag('Principal', 'lead');
-  if (device.ui && !device.leader) tag('Affichage');
+  if (device.leader) tag(t('device.leader'), 'lead');
+  if (device.ui && !device.leader) tag(t('device.ui'));
   if (room.local) {
-    tag(device.homekit ? 'Joignable en HomeKit' : 'Non exposé en HomeKit', device.homekit ? 'ok' : 'muted');
-    if (device.leader && room.lowBattery) tag('Pile faible', 'warn');
+    tag(device.homekit ? t('device.homekit') : t('device.noHomekit'), device.homekit ? 'ok' : 'muted');
+    if (device.leader && room.lowBattery) tag(t('device.lowBattery'), 'warn');
   } else {
-    if (device.connected === true) tag('En ligne', 'ok');
-    else if (device.connected === false) tag('Hors ligne' + (device.lastSeen ? ' depuis ' + new Date(device.lastSeen).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''), 'warn');
-    if (device.battery === 'LOW') tag('Pile faible', 'warn');
-    else if (device.battery === 'NORMAL') tag('Pile OK', 'ok');
-    if (device.childLock === true) tag('Verrouillage enfant');
-    if (device.mounted && device.mounted !== 'CALIBRATED') tag('Non calibré', 'warn');
-    if (device.firmware) tag('Firmware ' + device.firmware, 'muted');
+    if (device.connected === true) tag(t('device.online'), 'ok');
+    else if (device.connected === false) tag(t('device.offline') + (device.lastSeen ? t('device.since', { date: new Date(device.lastSeen).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) }) : ''), 'warn');
+    if (device.battery === 'LOW') tag(t('device.lowBattery'), 'warn');
+    else if (device.battery === 'NORMAL') tag(t('device.batteryOk'), 'ok');
+    if (device.childLock === true) tag(t('device.childLock'));
+    if (device.mounted && device.mounted !== 'CALIBRATED') tag(t('device.uncalibrated'), 'warn');
+    if (device.firmware) tag(t('device.firmware', { version: device.firmware }), 'muted');
   }
   row.append(head, ref, tags);
   // Blink: makes the device show itself (LED or screen), to find it in the room. Cloud only, when tado° allows it.
@@ -774,11 +732,11 @@ function deviceRow(device, room) {
     const blink = node('button', undefined, 'device-blink');
     blink.type = 'button';
     blink.append(homeIcon(['M12 3v2', 'M12 19v2', 'M4.2 4.2l1.4 1.4', 'M18.4 18.4l1.4 1.4', 'M3 12h2', 'M19 12h2', 'M4.2 19.8l1.4-1.4', 'M18.4 5.6l1.4-1.4', 'M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8']),
-      node('span', 'Faire clignoter'));
-    blink.title = `Faire clignoter ${deviceType(device.type).toLowerCase()} ${device.serial} pour le repérer`;
+      node('span', t('device.blink')));
+    blink.title = t('device.blinkTitle', { device: deviceType(device.type).toLowerCase(), serial: device.serial });
     blink.addEventListener('click', () => run(async () => {
       await call('identify', activeHome.id, activeHome.generation, device.serial);
-      say(`${deviceType(device.type)} ${device.serial} (${room.name || 'pièce ' + room.id}) clignote quelques secondes.`);
+      say(t('device.blinking', { device: deviceType(device.type), serial: device.serial, room: room.name || t('room.nameLower', { id: room.id }) }));
       blink.classList.add('blinking');
       setTimeout(() => blink.classList.remove('blinking'), 6000);
     }));
@@ -792,27 +750,25 @@ function renderDevices() {
   if (!activeHome) return;
   const listed = rooms.filter(r => Array.isArray(r.devices));
   if (!listed.length) {
-    section.append(node('p', rooms.length
-      ? 'tado° ne donne pas la liste des appareils de cette maison avec la lecture des pièces (tado° X).'
-      : 'Aucune pièce lue pour l’instant.', 'devices-empty'));
+    section.append(node('p', rooms.length ? t('devices.none') : t('devices.noRoom'), 'devices-empty'));
     return;
   }
   const tiles = node('div', undefined, 'tiles');
   section.append(tiles);
   for (const room of listed) {
     const block = node('article', undefined, 'device-room');
-    const title = node('h2', room.name || 'Pièce ' + room.id);
-    title.append(node('span', `${room.devices.length} appareil${room.devices.length > 1 ? 's' : ''}`, 'device-count'));
+    const title = node('h2', roomName(room));
+    title.append(node('span', t('devices.count', { n: room.devices.length }), 'device-count'));
     const list = node('ul', undefined, 'device-list');
     // The leader first, then by type and serial.
     for (const device of [...room.devices].sort((a, b) => Number(b.leader) - Number(a.leader) || String(a.type).localeCompare(String(b.type)) || a.serial.localeCompare(b.serial))) {
       list.append(deviceRow(device, room));
     }
-    if (!room.devices.length) list.append(node('li', 'Aucun appareil dans cette pièce.', 'device-none'));
+    if (!room.devices.length) list.append(node('li', t('devices.empty'), 'device-none'));
     block.append(title, list);
     tiles.append(block);
   }
-  const source = localMode ? 'Carte des appareils enregistrée lors de l’appairage du bridge.' : 'Liste tirée de la dernière lecture des pièces : « Actualiser » la met à jour.';
+  const source = localMode ? t('devices.sourceLocal') : t('devices.sourceCloud');
   section.append(node('p', source, 'devices-note'));
 }
 
@@ -822,9 +778,7 @@ function renderDevices() {
    rooms say so (classic homes; unknown on tado° X until an action). */
 /* Read-only programme viewer: the timetable of a heating room, one 24-hour band per day type. In cloud mode it is read
    from tado° (two requests, then kept five minutes); in local mode it is the copy made for the autopilot. */
-const SCHEDULE_DAYS = { MONDAY_TO_SUNDAY: 'Tous les jours', MONDAY_TO_FRIDAY: 'Lundi à vendredi', MONDAY: 'Lundi',
-  TUESDAY: 'Mardi', WEDNESDAY: 'Mercredi', THURSDAY: 'Jeudi', FRIDAY: 'Vendredi', SATURDAY: 'Samedi', SUNDAY: 'Dimanche' };
-const SCHEDULE_TYPES = { 0: 'Même programme tous les jours', 1: 'Semaine, samedi et dimanche', 2: 'Un programme par jour' };
+const SCHEDULE_DAYS = ['MONDAY_TO_SUNDAY', 'MONDAY_TO_FRIDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const WEEK = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
 const dayMinutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 function canShowSchedule(room) {
@@ -846,22 +800,30 @@ function todayType(timetable, day) {
   if (timetable === 2) return day;
   return day === 'SATURDAY' || day === 'SUNDAY' ? day : 'MONDAY_TO_FRIDAY';
 }
+// The programme shown in the dialog, so that a change of language can draw it again.
+let scheduleShown = null;
+$('schedule').addEventListener('close', () => { scheduleShown = null; });
 async function showSchedule(room) {
-  say('Lecture du programme…');
+  say(t('schedule.reading'));
   const schedule = await call('schedule', activeHome.id, activeHome.generation, room.id);
   say('');
+  scheduleShown = { room, schedule };
+  renderSchedule(room, schedule);
+  $('schedule').showModal();
+}
+function renderSchedule(room, schedule) {
   const now = scheduleNow(schedule.timeZone);
   const today = todayType(schedule.timetable, now.day);
-  $('schedule-title').textContent = 'Programme · ' + (room.name || 'Pièce ' + room.id);
-  $('schedule-meta').textContent = SCHEDULE_TYPES[schedule.timetable] ?? '';
+  $('schedule-title').textContent = t('schedule.titleOf', { name: roomName(room) });
+  $('schedule-meta').textContent = [0, 1, 2].includes(schedule.timetable) ? t('schedule.type.' + schedule.timetable) : '';
   const days = [...new Set(schedule.blocks.map(b => b.dayType))]
-    .sort((a, b) => Object.keys(SCHEDULE_DAYS).indexOf(a) - Object.keys(SCHEDULE_DAYS).indexOf(b));
+    .sort((a, b) => SCHEDULE_DAYS.indexOf(a) - SCHEDULE_DAYS.indexOf(b));
   $('schedule-days').replaceChildren(...days.map(dayType => {
     const blocks = schedule.blocks.filter(b => b.dayType === dayType).sort((a, b) => dayMinutes(a.start) - dayMinutes(b.start));
     const day = node('section', undefined, 'sched-day');
     if (dayType === today) day.classList.add('today');
-    const title = node('h3', SCHEDULE_DAYS[dayType] ?? dayType);
-    if (dayType === today) title.append(node('span', 'aujourd’hui', 'sched-today'));
+    const title = node('h3', SCHEDULE_DAYS.includes(dayType) ? t('schedule.day.' + dayType) : dayType);
+    if (dayType === today) title.append(node('span', t('schedule.today'), 'sched-today'));
     // 24-hour band: one segment per block, its width the block's share of the day, its colour its temperature.
     const band = node('div', undefined, 'sched-band');
     band.setAttribute('aria-hidden', 'true');
@@ -879,8 +841,8 @@ async function showSchedule(room) {
       const swatch = node('span', undefined, 'sched-swatch' + (b.power === 'OFF' ? ' off' : ''));
       if (tone) swatch.style.setProperty('--seg-tone', `rgb(${tone})`);
       item.append(swatch, node('span', `${b.start} – ${b.end === '00:00' ? '24:00' : b.end}`, 'sched-time'),
-        node('strong', b.power === 'OFF' ? 'Éteint' : `${numeric(b.celsius)} °C`));
-      if (current) item.append(node('span', 'en cours', 'sched-now'));
+        node('strong', b.power === 'OFF' ? t('room.off') : `${numeric(b.celsius)} °C`));
+      if (current) item.append(node('span', t('schedule.now'), 'sched-now'));
       list.append(item);
     }
     const scale = node('div', undefined, 'sched-scale');
@@ -889,11 +851,8 @@ async function showSchedule(room) {
     day.append(title, band, scale, list);
     return day;
   }));
-  const when = new Date(schedule.readAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
-  $('schedule-note').textContent = schedule.source === 'copy'
-    ? `Copie du programme faite le ${when} pour le mode local. Lecture seule : modifiez-le dans l’application tado°.`
-    : `Lu chez tado° le ${when}. Lecture seule : modifiez-le dans l’application tado°.`;
-  $('schedule').showModal();
+  const when = new Date(schedule.readAt).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' });
+  $('schedule-note').textContent = schedule.source === 'copy' ? t('schedule.copyNote', { when }) : t('schedule.tadoNote', { when });
 }
 
 function homeIcon(paths) {
@@ -904,33 +863,33 @@ function homeIcon(paths) {
 function homeBar() {
   const bar = node('div', undefined, 'home-actions');
   bar.setAttribute('role', 'group');
-  bar.setAttribute('aria-label', 'Toute la maison');
+  bar.setAttribute('aria-label', t('home.label'));
   const away = rooms.some(r => r.away === true);
   const presence = node('button', undefined, 'home-presence');
   presence.type = 'button';
   presence.setAttribute('aria-pressed', String(away));
   presence.append(homeIcon(away ? ['M3 11 12 4l9 7', 'M5 10v10h14V10', 'M10 20v-6h4v6']
     : ['M3 11 12 4l9 7', 'M5 10v10h8', 'M15 16h7', 'M19 13l3 3-3 3']),
-  node('span', away ? 'Retour à la maison' : 'Passer en mode absent'));
-  presence.title = away ? 'La maison est en mode absent' : 'Toutes les pièces passent sur leur réglage « absent »';
+  node('span', away ? t('home.back') : t('home.away')));
+  presence.title = away ? t('home.awayTitle') : t('home.goAwayTitle');
   presence.addEventListener('click', () => homeAction(away ? 'home' : 'away'));
 
   // Two buttons: "OFF" switches every room off, "Programme" puts every room back on its programme.
   const off = node('button', undefined, 'home-off');
   off.type = 'button';
   off.append(homeIcon(['M12 3v9', 'M6.3 7.5a8 8 0 1 0 11.4 0']), node('span', 'OFF'));
-  off.title = 'Éteindre toutes les pièces';
+  off.title = t('home.offTitle');
   off.addEventListener('click', () => homeAction('off'));
   const programme = node('button', undefined, 'home-programme');
   programme.type = 'button';
-  programme.append(homeIcon(['M4 6h16v14H4z', 'M4 10h16', 'M8 3v5', 'M16 3v5']), node('span', 'Programme'));
-  programme.title = 'Remettre toutes les pièces sur leur programme';
+  programme.append(homeIcon(['M4 6h16v14H4z', 'M4 10h16', 'M8 3v5', 'M16 3v5']), node('span', t('home.programme')));
+  programme.title = t('home.programmeTitle');
   programme.addEventListener('click', () => homeAction('resume'));
 
   const boost = node('button', undefined, 'home-boost');
   boost.type = 'button';
   boost.append(homeIcon(['M13 2 4 14h7l-1 8 9-12h-7z']), node('span', 'Boost'), node('small', '30 min · max'));
-  boost.title = 'Toutes les pièces à leur maximum pendant 30 minutes';
+  boost.title = t('home.boostTitle');
   boost.addEventListener('click', () => homeAction('boost'));
   bar.append(presence, programme, boost, off);
   return bar;
@@ -942,7 +901,7 @@ const HOME_ACTION_SETTLE_MS = 3000;
 function homeAction(kind) {
   return run(async () => {
     const result = await call('homeAction', activeHome.id, activeHome.generation, kind);
-    if (result.cancelled) { say('Commande annulée.'); return; }
+    if (result.cancelled) { say(t('room.cancelled')); return; }
     if (kind === 'away' || kind === 'home') {
       knownAway.set(activeHome.id, kind === 'away');
       for (const room of rooms) {
@@ -966,12 +925,12 @@ function homeAction(kind) {
       }
     }
     $('rooms').querySelector('.home-actions')?.replaceWith(homeBar());
-    say('Commande envoyée. Lecture de l’état appliqué par tado°…');
+    say(t('home.reading'));
     await new Promise(resolve => setTimeout(resolve, HOME_ACTION_SETTLE_MS));
     // An open card keeps its form: the reading would rebuild it.
-    if (openCard()) { say('Commande envoyée. Actualisez pour voir l’état appliqué.'); return; }
+    if (openCard()) { say(t('home.refreshToSee')); return; }
     await refresh();
-    say('Commande envoyée ; état relu chez tado° à ' + clockTime(Date.now()) + '.');
+    say(t('home.done', { time: clockTime(Date.now()) }));
   });
 }
 const METHOD_KEY = 'tadomngr.loginMethod';
@@ -986,22 +945,31 @@ if (['web', 'local'].includes(localStorage.getItem(METHOD_KEY))) {
 document.querySelectorAll('input[name="method"]').forEach(input =>
   input.addEventListener('change', () => localStorage.setItem(METHOD_KEY, loginMethod())));
 
+let deviceExpiry = null;
+const showDeviceExpiry = () => { $('device-expiry').textContent = deviceExpiry === null ? '' : t('device.expiry', { minutes: deviceExpiry }); };
 async function deviceLogin() {
-  say('Demande d’un code à tado°…');
+  say(t('login.askingCode'));
   const info = await call('deviceStart');
   $('device-code').textContent = info.userCode;
   $('device-url').textContent = info.verificationUri.replace(/^https:\/\//, '');
-  $('device-expiry').textContent = 'Le code expire dans ' + Math.round(info.expiresIn / 60) + ' min.';
+  deviceExpiry = Math.round(info.expiresIn / 60); showDeviceExpiry();
   $('device-panel').hidden = false; $('login-method').hidden = true;
-  say('En attente de votre validation sur tado°…');
+  say(t('login.waiting'));
   try { return await call('deviceWait', $('remember').checked); }
   finally { $('device-panel').hidden = true; $('login-method').hidden = false; }
 }
+// The session shown in the status bar (null: signed out).
+let sessionShown = null;
+const showAuthMethod = () => {
+  const session = sessionShown;
+  $('auth-method').textContent = !session ? '' : session.method === 'local' ? (session.outage ? t('status.localOutage') : t('status.local'))
+    : session.method === 'web' ? t('status.web') : t('status.device');
+};
 function connected(session) {
   localMode = session.method === 'local';
   autopilotOpened = false;
-  $('auth-method').textContent = localMode ? (session.outage ? 'Local (HomeKit) · relais coupure' : 'Local (HomeKit)')
-    : session.method === 'web' ? 'Connexion web (déconseillée)' : 'Code d’appareil';
+  sessionShown = { method: session.method, outage: !!session.outage };
+  showAuthMethod();
   $('refresh-cost').hidden = localMode;
   $('ap-enabled-label').hidden = !localMode;
   void loadAutopilot();
@@ -1012,7 +980,7 @@ $('login').addEventListener('click', () => run(async () => {
   if (loginMethod() === 'local') { await openLocal(); return; }
   let session;
   if (loginMethod() === 'device') session = await deviceLogin();
-  else { say('Connectez-vous dans la fenêtre tado°…'); session = await call('login', $('remember').checked); }
+  else { say(t('login.window')); session = await call('login', $('remember').checked); }
   connected(session);
   await loadHomes();
 }));
@@ -1027,8 +995,11 @@ function mountLocal(inCloud) {
   $('local-close').hidden = inCloud;
   // In cloud mode the room names come with the pairing, from the session already open.
   $('local-names-hint').hidden = inCloud;
-  $('local-start').textContent = inCloud ? 'Passer en mode local maintenant' : 'Utiliser le mode local';
-  $('local-start').title = inCloud ? 'Déconnecte la session tado° et pilote le bridge en HomeKit' : '';
+  // Kept in data-i18n / data-i18n-attr: a change of language writes them again.
+  $('local-start').dataset.i18n = inCloud ? 'local.startNow' : 'local.start';
+  $('local-start').textContent = t($('local-start').dataset.i18n);
+  if (inCloud) { $('local-start').dataset.i18nAttr = 'title:local.startTitle'; $('local-start').title = t('local.startTitle'); }
+  else { delete $('local-start').dataset.i18nAttr; $('local-start').title = ''; }
 }
 async function openLocal() {
   mountLocal(false);
@@ -1041,19 +1012,20 @@ async function refreshLocal() {
   if ($('local-panel').parentElement === $('ap-bridge-slot')) { await loadAutopilot(); await updateCopy(); }
   else await openLocal();
 }
+let localShown = null;
 function renderLocal(status) {
+  localShown = status;
   $('local-panel').hidden = false;
   $('local-pair').hidden = status.paired; $('local-ready').hidden = !status.paired;
   let text;
-  if (status.problem) text = messages[status.problem] || 'Appairage enregistré inutilisable.';
-  else if (!status.available) text = messages.LOCAL_STORAGE_UNAVAILABLE;
-  else if (!status.paired) text = 'Aucun bridge appairé. Recherchez-le, puis saisissez son code HomeKit.';
+  if (status.problem) text = message(status.problem) || t('local.unusable');
+  else if (!status.available) text = message('LOCAL_STORAGE_UNAVAILABLE');
+  else if (!status.paired) text = t('local.notPaired');
   else {
     const rooms = status.homes.reduce((n, h) => n + h.rooms, 0);
-    text = `Bridge appairé : ${status.bridge}. `
-      + (status.mappedAt ? `${rooms} pièce${rooms > 1 ? 's' : ''} connue${rooms > 1 ? 's' : ''} depuis tado° (relevé du `
-        + new Date(status.mappedAt).toLocaleString('fr-FR') + ').'
-        : 'Noms des pièces inconnus : connectez-vous une fois à tado° pour les récupérer.');
+    text = t('local.paired', { bridge: status.bridge })
+      + (status.mappedAt ? t('local.known', { n: rooms, date: new Date(status.mappedAt).toLocaleString(locale()) })
+        : t('local.namesUnknown'));
   }
   if (status.problem) { $('local-pair').hidden = true; $('local-ready').hidden = false; $('local-start').hidden = true; }
   else $('local-start').hidden = false;
@@ -1061,32 +1033,36 @@ function renderLocal(status) {
 }
 function closeLocal() { $('local-panel').hidden = true; $('login-method').hidden = false; }
 $('local-close').addEventListener('click', closeLocal);
-$('local-discover').addEventListener('click', () => run(async () => {
-  say('Recherche des accessoires HomeKit sur le réseau local (quelques secondes)…');
-  bridges = await call('localDiscover');
+function showBridges() {
+  const chosen = $('local-bridges').value;
   $('local-bridges').replaceChildren(...bridges.map(b => {
-    const option = node('option', `${b.name || b.id}${b.model ? ' · ' + b.model : ''}${b.availableToPair ? '' : ' (déjà appairé)'}`);
+    const option = node('option', `${b.name || b.id}${b.model ? ' · ' + b.model : ''}${b.availableToPair ? '' : t('local.alreadyPaired')}`);
     option.value = b.id;
     return option;
   }));
-  say(bridges.length ? '' : 'Aucun accessoire HomeKit trouvé. Essayez l’adresse manuelle.');
+  if (chosen) $('local-bridges').value = chosen;
+}
+$('local-discover').addEventListener('click', () => run(async () => {
+  say(t('local.searching'));
+  bridges = await call('localDiscover');
+  showBridges();
+  say(bridges.length ? '' : t('local.noneFound'));
 }));
 $('local-do-pair').addEventListener('click', () => run(async () => {
   if (!$('local-pin').reportValidity()) return;
   const manual = $('local-manual').open && $('local-address').value.trim();
   const target = manual ? { address: $('local-address').value.trim(), port: $('local-port').valueAsNumber }
     : $('local-bridges').value;
-  if (!target) { say('Choisissez un bridge ou saisissez son adresse.', true); return; }
-  say('Appairage en cours…');
+  if (!target) { say(t('local.choose'), true); return; }
+  say(t('local.pairing'));
   const result = await call('localPair', target, $('local-pin').value);
   $('local-pin').value = '';
-  if (result.cancelled) { say('Appairage annulé.'); return; }
+  if (result.cancelled) { say(t('local.pairCancelled')); return; }
   await refreshLocal();
-  say(localMode || $('local-panel').parentElement !== $('ap-bridge-slot') ? 'Bridge appairé.'
-    : 'Bridge appairé. Copiez maintenant les programmes, puis activez le relais si vous le souhaitez.');
+  say(localMode || $('local-panel').parentElement !== $('ap-bridge-slot') ? t('local.pairDone') : t('local.pairDoneCloud'));
 }));
 $('local-start').addEventListener('click', () => run(async () => {
-  say('Connexion au bridge…');
+  say(t('local.connecting'));
   const fromLogin = $('local-panel').parentElement !== $('ap-bridge-slot');
   connected(await call('localStart'));
   if (fromLogin) closeLocal();
@@ -1096,14 +1072,14 @@ $('local-forget').addEventListener('click', () => run(async () => {
   const result = await call('localForget');
   if (result.cancelled) return;
   await refreshLocal();
-  say(result.removedOnBridge ? 'Appairage supprimé, le bridge est libéré.'
-    : 'Appairage oublié par Tado° Manager, mais le bridge n’a pas pu être prévenu : réinitialisez-le pour le libérer.', !result.removedOnBridge);
+  say(result.removedOnBridge ? t('local.forgotten') : t('local.forgottenHere'), !result.removedOnBridge);
 }));
 // Cancelling clears the pending session in the main process; the waiting login then ends as cancelled.
 $('device-cancel').addEventListener('click', () => { void window.tado.logout(); });
 function signedOut() {
   mountLocal(false); $('local-panel').hidden = true;
-  homes = []; rooms = []; activeHome = null; resetHistory(); showView(false); $('auth-method').textContent = '';
+  homes = []; rooms = []; activeHome = null; resetHistory(); showView(false); sessionShown = null; showAuthMethod();
+  updatedAt = null; showUpdated();
   showLive(null);
   localMode = false; $('refresh-cost').hidden = false; $('autopilot').hidden = true;
   $('reconcile').hidden = true; void updateBanner();
@@ -1117,15 +1093,15 @@ $('logout').addEventListener('click', async () => {
   const at = epoch;
   try {
     await call('logout');
-    signedOut(); say('Session locale effacée.');
+    signedOut(); say(t('logout.done'));
   } catch (error) {
-    if (at === epoch) say(messages[error.message] || 'Déconnexion impossible. Fermez puis relancez Tado° Manager.', true);
+    if (at === epoch) say(message(error.message) || t('logout.failed'), true);
   } finally { if (at === epoch) { busy = false; lock(); } }
 });
 $('homes').addEventListener('change', () => run(async () => {
   activeHome = homes.find(home => home.id === Number($('homes').value)) ?? null;
   $('rooms').replaceChildren(); resetHistory();
-  $('generation').textContent = activeHome?.generation === 'LINE_X' ? 'tado° X' : 'Classique';
+  showGeneration();
   await refresh();
   if (!$('history').hidden) await loadHistory();
 }));
@@ -1136,22 +1112,24 @@ $('refresh').addEventListener('click', () => run(async () => {
 
 /* Local autopilot panel. Nothing here decides anything: the main process runs the autopilot and keeps
    its settings; this only shows them, the journal, and sends a closed set of setting changes. */
-const REASON_NAMES = { programme: 'programme', absence: 'absence', fenetre: 'fenêtre ouverte', 'hors-gel': 'hors-gel', manuel: 'à la main' };
+const REASONS = ['programme', 'absence', 'fenetre', 'hors-gel', 'manuel'];
+const reasonName = reason => (REASONS.includes(reason) ? t('reason.' + reason) : reason);
 // One line that says who drives the heating right now, shown on the panel's title.
 function autopilotState(state) {
   const { settings } = state;
-  if (state.outage) return ['local', state.driving ? 'Coupure internet · Tado° Manager pilote' : 'Coupure internet · pilotage arrêté'];
-  if (localMode) return ['local', state.driving ? 'Mode local · pilotage automatique' : 'Mode local · pilotage à la main'];
-  return settings.failover ? ['cloud', 'Cloud tado° · relais prêt'] : ['', 'Cloud tado° · relais désactivé'];
+  if (state.outage) return ['local', state.driving ? t('ap.state.outageOn') : t('ap.state.outageOff')];
+  if (localMode) return ['local', state.driving ? t('ap.state.localOn') : t('ap.state.localOff')];
+  return settings.failover ? ['cloud', t('ap.state.relayOn')] : ['', t('ap.state.relayOff')];
 }
+// A setpoint sent by the autopilot: off, a temperature, or the thermostat's automatic mode.
+const settingText = e => (e.power === 'OFF' ? t('room.programOff') : Number.isFinite(e.celsius) ? numeric(e.celsius) + ' °C' : t('room.automatic').toLowerCase());
 function journalLine(e) {
   const item = node('li');
   const at = new Date(e.at);
-  const time = node('time', at.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
+  const time = node('time', at.toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
   time.dateTime = at.toISOString();
-  item.append(time, node('span', `${e.name || 'Pièce ' + e.room} → `
-    + (e.power === 'OFF' ? 'éteint' : Number.isFinite(e.celsius) ? numeric(e.celsius) + ' °C' : 'automatique')
-    + ` · ${REASON_NAMES[e.reason] ?? e.reason}` + (e.ok ? '' : ` · échec : ${messages[e.error] || e.error}`)));
+  item.append(time, node('span', `${e.name || t('room.name', { id: e.room })} → ` + settingText(e)
+    + ` · ${reasonName(e.reason)}` + (e.ok ? '' : t('ap.failed', { error: message(e.error) || e.error }))));
   if (!e.ok) item.className = 'failed';
   return item;
 }
@@ -1163,7 +1141,7 @@ function showLocalState(tone, label) {
     pill.textContent = label ?? '';
     if (tone) pill.dataset.tone = tone; else delete pill.dataset.tone;
   }
-  $('sb-local').title = tone === null ? '' : 'Mode local (HomeKit) : ' + label;
+  $('sb-local').title = tone === null ? '' : t('ap.localTitle', { label });
 }
 let autopilotOpened = false;
 function renderAutopilot(state) {
@@ -1175,23 +1153,19 @@ function renderAutopilot(state) {
   // Away and open window apply whenever the autopilot may drive: chosen local mode or a cut with relay on.
   const usable = localMode ? settings.enabled || state.driving : settings.failover;
   for (const id of ['ap-away', 'ap-away-celsius', 'ap-window']) $(id).dataset.blocked = String(!usable);
-  $('ap-rules-hint').textContent = localMode
-    ? (usable ? 'Une commande faite à la main reste en place jusqu’au créneau suivant. Hors-gel toujours actif : une pièce éteinte sous 5 °C est chauffée à 7 °C.'
-      : 'Cochez « Appliquer les programmes… » pour que l’absence et la fenêtre ouverte s’appliquent.')
-    : (usable ? 'Ces règles s’appliquent pendant une coupure, avec les programmes copiés. Hors-gel toujours actif.'
-      : 'Activez le relais pour que ces règles servent pendant une coupure.');
+  $('ap-rules-hint').textContent = localMode ? (usable ? t('ap.rulesLocal') : t('ap.rulesLocalOff'))
+    : (usable ? t('ap.rulesCloud') : t('ap.rulesCloudOff'));
   showLocalState(...autopilotState(state));
   // Open by default where it matters (local mode, cut); the user's own choice is kept afterwards.
   if (!autopilotOpened) { $('autopilot').open = localMode || !!state.outage; autopilotOpened = true; }
-  const time = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   $('ap-status').textContent = [
-    state.running ? (state.lastRun ? `Dernier passage à ${time(state.lastRun)}` : 'Premier passage en cours') : 'Pilotage local à l’arrêt (mode cloud)',
-    state.error ? `erreur : ${messages[state.error] || state.error}` : '',
-    state.windows?.length ? `${state.windows.length} fenêtre${state.windows.length > 1 ? 's' : ''} ouverte${state.windows.length > 1 ? 's' : ''} détectée${state.windows.length > 1 ? 's' : ''}` : '',
-    state.journal?.length ? `${state.journal.length} action${state.journal.length > 1 ? 's' : ''} récente${state.journal.length > 1 ? 's' : ''}` : '',
+    state.running ? (state.lastRun ? t('ap.lastRun', { time: clockTime(state.lastRun) }) : t('ap.firstRun')) : t('ap.stopped'),
+    state.error ? t('ap.error', { error: message(state.error) || state.error }) : '',
+    state.windows?.length ? t('ap.windows', { n: state.windows.length }) : '',
+    state.journal?.length ? t('ap.actions', { n: state.journal.length }) : '',
   ].filter(Boolean).join(' · ');
   $('ap-journal').replaceChildren(...(state.journal ?? []).map(journalLine));
-  if (!state.journal?.length) $('ap-journal').append(node('li', 'Aucune action locale pour l’instant.', 'empty'));
+  if (!state.journal?.length) $('ap-journal').append(node('li', t('ap.noAction'), 'empty'));
   lock();
 }
 async function loadAutopilot() {
@@ -1212,7 +1186,7 @@ async function loadAutopilot() {
   }
   for (const id of ['ap-relay', 'ap-startup', 'ap-rules', 'ap-activity']) $(id).hidden = !paired;
   if (!paired) {
-    showLocalState('', 'Aucun bridge appairé');
+    showLocalState('', t('ap.noBridge'));
     lock();
     return;
   }
@@ -1222,7 +1196,7 @@ async function loadAutopilot() {
 function setAutopilot(patch) {
   run(async () => {
     const state = await call('autopilotSet', patch);
-    if (state.cancelled) say('Pilotage automatique non activé.');
+    if (state.cancelled) say(t('ap.notEnabled'));
     renderAutopilot({ ...state, journal: (await call('autopilot')).journal });
   });
 }
@@ -1230,7 +1204,7 @@ $('ap-enabled').addEventListener('change', () => setAutopilot({ enabled: $('ap-e
 $('ap-autostart').addEventListener('change', () => run(async () => {
   const { autostart } = await call('backgroundSet', $('ap-autostart').checked);
   $('ap-autostart').checked = autostart;
-  say(autostart ? 'Tado° Manager démarrera en arrière-plan à l’ouverture de session (icône dans la barre).' : 'Démarrage automatique désactivé.');
+  say(autostart ? t('ap.autostartOn') : t('ap.autostartOff'));
 }));
 $('ap-failover').addEventListener('change', () => setAutopilot({ failover: $('ap-failover').checked }));
 $('ap-away').addEventListener('change', () => setAutopilot({ away: $('ap-away').checked }));
@@ -1251,10 +1225,7 @@ async function updateBanner() {
   let state = null;
   try { state = await call('connectivity'); } catch { /* informative only */ }
   const banner = $('outage-banner');
-  banner.textContent = state?.outage
-      ? 'Internet coupé depuis ' + new Date(state.outage.since).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
-        + ' : Tado° Manager pilote le chauffage en local. Le cloud reprendra la main au retour de la connexion.'
-      : '';
+  banner.textContent = state?.outage ? t('banner.outage', { time: clockTime(state.outage.since) }) : '';
   banner.hidden = !banner.textContent;
 }
 window.tado.onEvent(type => {
@@ -1263,7 +1234,7 @@ window.tado.onEvent(type => {
     run(async () => {
       connected({ method: 'local', outage: true });
       await loadHomes();
-      say('Internet coupé : passage en mode local.', true);
+      say(t('event.outage'), true);
     });
   } else if (type === 'online') {
     run(async () => {
@@ -1271,12 +1242,12 @@ window.tado.onEvent(type => {
       delete $('outage-banner').dataset.login;
       connected(session);
       await loadHomes();
-      say('Internet est revenu : mode cloud rétabli.');
+      say(t('event.online'));
     });
   } else if (type === 'online-login') {
     // Tado° Manager drove the heating without a tado° session: back on the cloud, signing in shows the reconciliation.
     signedOut();
-    say('Internet est revenu : le cloud tado° reprend la main. Connectez-vous pour réconcilier les changements faits hors ligne.');
+    say(t('event.onlineLogin'));
   }
 });
 
@@ -1289,32 +1260,28 @@ async function loadReconcile() {
   reconcileItems = data.rooms ?? [];
   $('reconcile').hidden = !reconcileItems.length;
   if (!reconcileItems.length) return;
-  const when = t => new Date(t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
-  $('reconcile-intro').textContent = (data.cause === 'outage' ? 'Pendant la coupure internet' : 'Pendant le mode local')
-    + ` (du ${when(data.since)}${data.until ? ' au ' + when(data.until) : ''}), Tado° Manager a modifié ${reconcileItems.length} pièce${reconcileItems.length > 1 ? 's' : ''}. `
-    + 'Le cloud tado° est de nouveau la référence. Pour chaque pièce, rendez la main au programme tado° '
-    + '(une commande, avec confirmation) ou gardez la consigne actuelle : tado° la remplacera de toute façon au créneau suivant.';
+  const when = ms => new Date(ms).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' });
+  $('reconcile-intro').textContent = t('reconcile.intro', { outage: data.cause === 'outage', since: when(data.since),
+    until: data.until ? when(data.until) : null, n: reconcileItems.length });
   $('reconcile-rooms').replaceChildren(...reconcileItems.map(item => {
     const li = node('li');
     const last = item.last;
     const choices = node('div', '', 'choices');
-    li.append(node('span', item.name || 'Pièce ' + item.room, 'rec-room'),
-      node('span', 'Dernière consigne locale : '
-        + (last.power === 'OFF' ? 'éteint' : Number.isFinite(last.celsius) ? numeric(last.celsius) + ' °C' : 'automatique')
-        + ` (${REASON_NAMES[last.reason] ?? last.reason}, ${when(last.at)}) · ${item.count} changement${item.count > 1 ? 's' : ''}`
-        + (item.failed ? ` dont ${item.failed} non confirmé${item.failed > 1 ? 's' : ''}` : ''), 'rec-detail'), choices);
+    li.append(node('span', item.name || t('room.name', { id: item.room }), 'rec-room'),
+      node('span', t('reconcile.detail', { setting: settingText(last), reason: reasonName(last.reason), when: when(last.at),
+        n: item.count, failed: item.failed }), 'rec-detail'), choices);
     const cloudRoom = activeHome && item.home === activeHome.id ? rooms.find(r => r.id === item.room && r.controllable) : null;
-    const done = text => { li.className = 'done'; choices.replaceChildren(node('span', text)); finish(); };
+    const done = key => { li.className = 'done'; choices.replaceChildren(node('span', t(key))); li.dataset.done = key; finish(); };
     if (cloudRoom) {
-      const back = node('button', 'Rendre la main au programme tado°', 'primary');
+      const back = node('button', t('reconcile.back'), 'primary');
       back.addEventListener('click', () => run(async () => {
         const result = await call('command', activeHome.id, activeHome.generation, item.room, { action: 'resume' });
-        if (!result.cancelled) done('Programme tado° rétabli');
+        if (!result.cancelled) done('reconcile.restored');
       }));
       choices.append(back);
-    } else choices.append(node('span', 'Pièce absente de la maison affichée', 'hint'));
-    const keep = node('button', 'Laisser tel quel');
-    keep.addEventListener('click', () => done('Laissé tel quel'));
+    } else choices.append(node('span', t('reconcile.absent'), 'hint'));
+    const keep = node('button', t('reconcile.keep'));
+    keep.addEventListener('click', () => done('reconcile.kept'));
     choices.append(keep);
     return li;
   }));
@@ -1322,28 +1289,28 @@ async function loadReconcile() {
 }
 function finish() {
   if ([...$('reconcile-rooms').children].every(li => li.className === 'done')) {
-    run(async () => { await call('reconcileDone'); $('reconcile').hidden = true; say('Réconciliation terminée.'); });
+    run(async () => { await call('reconcileDone'); $('reconcile').hidden = true; say(t('reconcile.finished')); });
   }
 }
 $('reconcile-done').addEventListener('click', () => run(async () => {
-  await call('reconcileDone'); $('reconcile').hidden = true; say('Réconciliation terminée.');
+  await call('reconcileDone'); $('reconcile').hidden = true; say(t('reconcile.finished'));
 }));
 
 /* Theme: system, light or dark, kept by the main process. Usable at any time, even during an operation. The page
    itself follows prefers-color-scheme, which the main process sets from this choice. */
-const THEMES = { system: 'Système', light: 'Clair', dark: 'Sombre' };
+const THEMES = ['system', 'light', 'dark'];
 const NEXT_THEME = { system: 'light', light: 'dark', dark: 'system' };
 function showTheme(theme) {
-  if (!THEMES[theme]) theme = 'system';
+  if (!THEMES.includes(theme)) theme = 'system';
   const button = $('theme');
   button.dataset.theme = theme;
-  const label = `Thème : ${THEMES[theme]}. Passer à ${THEMES[NEXT_THEME[theme]]}`;
+  const label = t('theme.tip', { current: t('theme.' + theme), next: t('theme.' + NEXT_THEME[theme]) });
   button.setAttribute('aria-label', label);
   button.dataset.tip = label;
 }
 showTheme('system');
 (async () => {
-  try { showTheme((await call('theme')).theme); } catch { /* "Système" stays shown */ }
+  try { showTheme((await call('theme')).theme); } catch { /* "system" stays shown */ }
 })();
 $('theme').addEventListener('click', async () => {
   const wanted = NEXT_THEME[$('theme').dataset.theme] ?? 'system';
@@ -1354,6 +1321,52 @@ $('theme').addEventListener('click', async () => {
   }
 });
 
+/* Interface language: English or French (renderer/i18n.js), kept by the main process, which writes the tray menu,
+   the notifications and the dialogs in the same language. Usable at any time, even during an operation. */
+const NEXT_LANGUAGE = { en: 'fr', fr: 'en' };
+function showLanguage() {
+  const button = $('language');
+  button.dataset.language = lang;
+  button.querySelector('span').textContent = lang.toUpperCase();
+  const label = t('language.tip', { current: LANGUAGES[lang], next: LANGUAGES[NEXT_LANGUAGE[lang]] });
+  button.setAttribute('aria-label', label);
+  button.dataset.tip = label;
+}
+/* After a change of language, what the page built from data is written again (static text: applyI18n). Nothing is
+   read from tado°: only what the page already holds, or the main process's local state. The line of the last message
+   stays as it was; an open room card keeps its form (the cards follow the next reading). */
+function relabel() {
+  showLanguage();
+  showTheme($('theme').dataset.theme);
+  showWide(document.body.classList.contains('wide'));
+  showUpdated(); showGeneration(); showAuthMethod(); showDeviceExpiry(); showLive(...liveShown);
+  if (bridges.length) showBridges();
+  if (rooms.length && !openCard()) renderRooms();
+  if (historyData) renderHistory();
+  renderQuota(); void updateCosts();
+  if (scheduleShown) renderSchedule(scheduleShown.room, scheduleShown.schedule);
+  if (localShown && !$('local-panel').hidden) renderLocal(localShown);
+  if (sessionShown) { void loadAutopilot(); void updateCopy(); }
+  void updateBanner();
+  if (!$('reconcile').hidden) {
+    // The rooms already settled stay settled.
+    const settled = [...$('reconcile-rooms').children].map(li => li.dataset.done);
+    void loadReconcile().then(() => [...$('reconcile-rooms').children].forEach((li, i) => {
+      if (!settled[i]) return;
+      li.className = 'done'; li.dataset.done = settled[i];
+      li.querySelector('.choices').replaceChildren(node('span', t(settled[i])));
+    }));
+  }
+}
+showLanguage();
+(async () => {
+  try { if (setLanguage((await call('language')).language)) relabel(); } catch { /* the cached choice stays */ }
+})();
+$('language').addEventListener('click', async () => {
+  try { if (setLanguage((await call('languageSet', NEXT_LANGUAGE[lang])).language)) relabel(); }
+  catch (error) { if (error.message !== 'STALE') say(errorText(error), true); }
+});
+
 /* Wide view: the page takes the whole window width (kept in this browser profile). The history redraws its charts
    on resize, so a resize event lets it lay them out for the new width. */
 const WIDE_KEY = 'tadomngr.wide';
@@ -1361,7 +1374,7 @@ function showWide(wide) {
   document.body.classList.toggle('wide', wide);
   const button = $('wide');
   button.setAttribute('aria-pressed', String(wide));
-  const label = wide ? 'Revenir à la largeur normale' : 'Occuper toute la largeur de la fenêtre';
+  const label = wide ? t('wide.off') : t('wide.on');
   button.setAttribute('aria-label', label);
   button.dataset.tip = label;
 }
@@ -1394,22 +1407,23 @@ run(async () => {
   try {
     if (!(await call('localStatus')).available) {
       $('remember').checked = false; $('remember').disabled = true; $('remember').dataset.blocked = 'true';
-      $('remember-hint').textContent = 'Indisponible : aucun trousseau système (Secret Service / KWallet) n’est accessible.';
+      $('remember-hint').dataset.i18n = 'remember.unavailable';
+      $('remember-hint').textContent = t('remember.unavailable');
     }
   } catch { /* informative only */ }
   const session = await call('startup');
-  if (session.bridgeUnreachable) say('Internet et bridge injoignables : aucun pilotage possible pour l’instant.', true);
-  if (session.expired) say('La session tado° gardée sur cet ordinateur a expiré : reconnectez-vous.', true);
+  if (session.bridgeUnreachable) say(t('startup.unreachable'), true);
+  if (session.expired) say(t('startup.expired'), true);
   if (!session.connected) return;
   connected(session);
   $('welcome').hidden = true;
   if (session.offline) {
-    say('Session tado° restaurée, mais tado° est injoignable pour l’instant.', true);
+    say(t('startup.offline'), true);
     $('retry-homes').hidden = false;
     return;
   }
   await loadHomes();
-  if (session.outage) say('Internet injoignable au démarrage : Tado° Manager pilote en local.', true);
+  if (session.outage) say(t('startup.outage'), true);
 });
 setInterval(() => { void updateBanner(); }, 60000);
 /* Homes not read (no network at start-up, or the machine went to sleep meanwhile): the button tries again, and so do

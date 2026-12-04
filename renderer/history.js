@@ -1,39 +1,30 @@
-/* Historique des sondes : une carte par pièce, axes temporels communs et curseur synchronisé.
-   Aucune donnée réseau ici : tout passe par window.tado.history (dayReport côté processus principal). */
+/* Probe history: one card per room, shared time axes and a synchronised cursor.
+   No network data here: everything goes through window.tado.history (dayReport in the main process). */
 // SVG_NS comes from app.js, loaded first: the page's scripts share one global scope, a second declaration would stop this one.
 // Series colours read on both themes. Neutral parts (grid, axis, cursor, background) carry a class instead: the
 // style sheet colours them per theme (a CSS rule wins over the SVG attribute).
 const COLORS = { temperature: '#257de0', target: '#f47230', humidity: '#00b894', heat: '#f47230',
   grid: '#e3eaea', axis: '#8a9b9c', text: '#4d6163' };
 const HEAT_OPACITY = [0, 0.3, 0.6, 1];
-const HEAT_NAMES = ['aucune', 'faible', 'moyenne', 'forte'];
+const heatName = level => t('history.level.' + level);
 // Room mode (dayReport "stripes"). Only exceptional modes are drawn; the schedule is the empty baseline.
-const STATE = {
-  AWAY: { color: '#8a9b9c', label: 'Absence' },
-  OVERLAY_ACTIVE: { color: '#6a4ce2', label: 'Manuel' },
-  OPEN_WINDOW_DETECTED: { color: '#e24d8b', label: 'Fenêtre ouverte' },
-};
-const STATE_NAMES = { HOME: 'programme', HOME_LOCATION_BASED_CONTROL_OFF: 'programme (géolocalisation désactivée)',
-  AWAY: 'absence', OVERLAY_ACTIVE: 'commande manuelle', OPEN_WINDOW_DETECTED: 'fenêtre ouverte',
-  MEASURING_DEVICE_DISCONNECTED: 'sonde déconnectée', OTHER: 'autre' };
-const WEATHER_NAMES = { CLOUDY: 'couvert', CLOUDY_MOSTLY: 'très nuageux', CLOUDY_PARTLY: 'éclaircies',
-  DRIZZLE: 'bruine', FOGGY: 'brouillard', NIGHT_CLEAR: 'nuit claire', NIGHT_CLOUDY: 'nuit nuageuse', RAIN: 'pluie',
-  SCATTERED_RAIN: 'averses', SCATTERED_RAIN_SNOW: 'averses de neige mêlée', SCATTERED_SNOW: 'averses de neige',
-  SNOW: 'neige', SUN: 'ensoleillé', THUNDERSTORM: 'orage' };
+const STATE = { AWAY: { color: '#8a9b9c' }, OVERLAY_ACTIVE: { color: '#6a4ce2' }, OPEN_WINDOW_DETECTED: { color: '#e24d8b' } };
+const STATES = ['HOME', 'HOME_LOCATION_BASED_CONTROL_OFF', 'AWAY', 'OVERLAY_ACTIVE', 'OPEN_WINDOW_DETECTED',
+  'MEASURING_DEVICE_DISCONNECTED', 'OTHER'];
+const stateName = state => (STATES.includes(state) ? t('history.state.' + state) : undefined);
+const weatherName = state => (Object.hasOwn(WEATHER_KIND, state) ? t('weather.' + state) : undefined);
 const OUTSIDE = '#7b8e8f', SUN = '#f2a600';
 // Weather families: soft background + icon + label (colour is never the only cue). Text stays #233739.
 const WEATHER_FAMILIES = {
-  sun: { label: 'ensoleillé', fill: '#fbe6a0' }, cloud: { label: 'nuageux', fill: '#dde4e8' },
-  rain: { label: 'pluie', fill: '#b8dcee' }, snow: { label: 'neige', fill: '#dfe7f8' },
-  storm: { label: 'orage', fill: '#d3c3e0' }, fog: { label: 'brouillard', fill: '#e6e3d6' },
-  night: { label: 'nuit', fill: '#c5cde8' },
+  sun: { fill: '#fbe6a0' }, cloud: { fill: '#dde4e8' }, rain: { fill: '#b8dcee' }, snow: { fill: '#dfe7f8' },
+  storm: { fill: '#d3c3e0' }, fog: { fill: '#e6e3d6' }, night: { fill: '#c5cde8' },
 };
 // state -> [family, icon]
 const WEATHER_KIND = { SUN: ['sun', 'sun'], CLOUDY_PARTLY: ['sun', 'partly'], CLOUDY: ['cloud', 'cloud'],
   CLOUDY_MOSTLY: ['cloud', 'cloud'], DRIZZLE: ['rain', 'rain'], RAIN: ['rain', 'rain'], SCATTERED_RAIN: ['rain', 'rain'],
   SCATTERED_RAIN_SNOW: ['snow', 'sleet'], SCATTERED_SNOW: ['snow', 'snow'], SNOW: ['snow', 'snow'],
   THUNDERSTORM: ['storm', 'storm'], FOGGY: ['fog', 'fog'], NIGHT_CLEAR: ['night', 'moon'], NIGHT_CLOUDY: ['night', 'moonCloud'] };
-const weatherFamily = state => WEATHER_FAMILIES[WEATHER_KIND[state]?.[0]] ?? { label: '', fill: '#e7eeee' };
+const weatherFamily = state => WEATHER_FAMILIES[WEATHER_KIND[state]?.[0]] ?? { fill: '#e7eeee' };
 const ICON_INK = '#233739', CLOUD = 'M3 10h6.2a2.3 2.3 0 0 0 .2-4.6A3.4 3.4 0 0 0 2.9 6.3 1.9 1.9 0 0 0 3 10Z';
 const ICON_PARTS = {
   sun: g => { el('circle', { cx: 6, cy: 6, r: 2.3 }, g);
@@ -71,15 +62,10 @@ const GAP_MS = 60 * 60 * 1000; // a line is broken when the probe skipped more t
 const MARGIN = { left: 46, right: 92, top: 12, bottom: 24 };
 let historyData = null, historyDay = null, hoverCharts = [], resizeTimer = null;
 
-Object.assign(messages, {
-  INVALID_DATE: 'Date invalide : choisissez un jour passé (366 jours maximum).',
-  SNAPSHOT_REQUIRED: 'Actualisez d’abord la liste des pièces.',
-});
-
 const pad2 = n => String(n).padStart(2, '0');
 const isoDay = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-const clock = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-const fmt = (v, digits = 1) => v.toLocaleString('fr-FR', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const clock = ms => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+const fmt = (v, digits = 1) => v.toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
 function el(tag, attrs = {}, parent) {
   const e = document.createElementNS(SVG_NS, tag);
@@ -147,7 +133,7 @@ function plot(parent, { width, height, x0, x1, y0, y1, yStep, unit, series, labe
     const a = Math.max(x(s.from), MARGIN.left), b = Math.min(x(s.to), MARGIN.left + pw);
     if (b - a < 1) continue;
     el('rect', { x: a, y: MARGIN.top, width: b - a, height: ph, fill: `url(#${hatch})`, 'fill-opacity': 0.7 }, svg)
-      .append(Object.assign(el('title'), { textContent: `Sonde déconnectée ${clock(s.from)}–${clock(s.to)}` }));
+      .append(Object.assign(el('title'), { textContent: t('history.disconnected', { from: clock(s.from), to: clock(s.to) }) }));
   }
   const labels = [];
   for (const s of series) {
@@ -231,11 +217,11 @@ const stateAt = (room, t) => {
   return offline(room).some(i => i.from <= t && t < i.to) ? 'MEASURING_DEVICE_DISCONNECTED' : stripe;
 };
 const heatBlocks = room => room.heat.filter(i => i.value > 0).map(i => ({ ...i, fill: COLORS.heat,
-  opacity: HEAT_OPACITY[i.value], title: 'chauffe ' + HEAT_NAMES[i.value] }));
+  opacity: HEAT_OPACITY[i.value], title: t('history.heatBlock', { level: heatName(i.value) }) }));
 const stateBlocks = room => room.stripes.filter(i => STATE[i.value]).map(i => ({ ...i, fill: STATE[i.value].color,
-  title: STATE_NAMES[i.value], text: STATE[i.value].label, dark: i.value === 'AWAY' }));
+  title: stateName(i.value), text: t('history.stateLabel.' + i.value), dark: i.value === 'AWAY' }));
 const weatherText = w => [Number.isFinite(w?.value.celsius) ? fmt(w.value.celsius) + ' °C' : null,
-  w?.value.state ? `${weatherEmoji[WEATHER_KIND[w.value.state]?.[1]] ?? ''} ${WEATHER_NAMES[w.value.state]}`.trim() : null]
+  w?.value.state ? `${weatherEmoji[WEATHER_KIND[w.value.state]?.[1]] ?? ''} ${weatherName(w.value.state)}`.trim() : null]
   .filter(Boolean).join(', ') || '—';
 const duration = ms => `${Math.floor(ms / 3600000)} h ${pad2(Math.round((ms % 3600000) / 60000))}`;
 const total = list => list.reduce((s, i) => s + i.to - i.from, 0);
@@ -247,35 +233,35 @@ function weatherCard(host, weather, { width, x0, x1 }) {
   const card = node('article', undefined, 'history-room weather');
   const head = node('div', undefined, 'history-head');
   const temps = steps.map(i => i.value);
-  head.append(node('h2', 'Météo extérieure'), node('span', temps.length
-    ? `min ${fmt(Math.min(...temps))} °C · max ${fmt(Math.max(...temps))} °C · soleil ${duration(total(weather.sunny.filter(i => i.value)))}`
+  head.append(node('h2', t('history.weather')), node('span', temps.length
+    ? t('history.weatherStats', { min: fmt(Math.min(...temps)), max: fmt(Math.max(...temps)), sun: duration(total(weather.sunny.filter(i => i.value))) })
     : '', 'stats'));
-  const readout = node('p', 'Survolez un graphique pour lire les valeurs.', 'readout');
+  const readout = node('p', t('history.hover'), 'readout');
   card.append(head, readout);
-  hoverCharts.push(t => {
-    readout.textContent = t === null ? 'Survolez un graphique pour lire les valeurs.'
-      : [clock(t), weatherText(intervalAt(weather.condition, t)),
-        intervalAt(weather.sunny, t)?.value ? 'soleil' : null].filter(Boolean).join(' · ');
+  hoverCharts.push(at => {
+    readout.textContent = at === null ? t('history.hover')
+      : [clock(at), weatherText(intervalAt(weather.condition, at)),
+        intervalAt(weather.sunny, at)?.value ? t('history.sun') : null].filter(Boolean).join(' · ');
   });
   if (steps.length) {
     const [y0, y1] = domain(temps, 4, 2);
-    plot(card, { width, height: 120, x0, x1, y0, y1, yStep: y1 - y0 > 12 ? 4 : 2, unit: '°', label: 'Température extérieure',
-      series: [{ name: 'Extérieur', color: OUTSIDE, kind: 'step', data: steps }] });
+    plot(card, { width, height: 120, x0, x1, y0, y1, yStep: y1 - y0 > 12 ? 4 : 2, unit: '°', label: t('history.outsideTemperature'),
+      series: [{ name: t('history.outside'), color: OUTSIDE, kind: 'step', data: steps }] });
   }
-  strip(card, { width, x0, x1, label: 'Soleil', blocks: weather.sunny.filter(i => i.value)
-    .map(i => ({ ...i, fill: SUN, title: 'ensoleillé', icon: 'sun' })) });
-  strip(card, { width, x0, x1, label: 'Ciel', blocks: weather.condition.filter(i => i.value.state)
-    .map(i => ({ ...i, fill: weatherFamily(i.value.state).fill, title: WEATHER_NAMES[i.value.state],
-      text: WEATHER_NAMES[i.value.state], icon: WEATHER_KIND[i.value.state]?.[1], dark: true })) });
+  strip(card, { width, x0, x1, label: t('history.sunStrip'), blocks: weather.sunny.filter(i => i.value)
+    .map(i => ({ ...i, fill: SUN, title: t('weather.SUN'), icon: 'sun' })) });
+  strip(card, { width, x0, x1, label: t('history.sky'), blocks: weather.condition.filter(i => i.value.state)
+    .map(i => ({ ...i, fill: weatherFamily(i.value.state).fill, title: weatherName(i.value.state),
+      text: weatherName(i.value.state), icon: WEATHER_KIND[i.value.state]?.[1], dark: true })) });
   const key = node('div', undefined, 'weather-key');
   const present = new Set(weather.condition.map(i => WEATHER_KIND[i.value.state]?.[0]).filter(Boolean));
-  for (const [fam, { label, fill }] of Object.entries(WEATHER_FAMILIES)) {
+  for (const [fam, { fill }] of Object.entries(WEATHER_FAMILIES)) {
     if (!present.has(fam)) continue;
     const item = node('span');
     const sw = el('svg', { width: 22, height: 14, 'aria-hidden': 'true' });
     el('rect', { x: 0, y: 0, width: 22, height: 14, rx: 3, fill }, sw);
     icon(sw, Object.values(WEATHER_KIND).find(k => k[0] === fam)[1], 11, 7);
-    item.append(sw, label);
+    item.append(sw, t('weather.family.' + fam));
     key.append(item);
   }
   if (key.childElementCount) card.append(key);
@@ -285,34 +271,34 @@ function weatherCard(host, weather, { width, x0, x1 }) {
 function stats(room) {
   const temps = room.temperature.map(p => p[1]);
   const parts = temps.length
-    ? [`min ${fmt(Math.min(...temps))} °C`, `max ${fmt(Math.max(...temps))} °C`,
-      `moyenne ${fmt(temps.reduce((a, b) => a + b, 0) / temps.length)} °C`,
-      `chauffe ${duration(total(room.heat.filter(i => i.value > 0)))}`]
-    : ['Aucune mesure ce jour'];
+    ? [t('history.min', { value: fmt(Math.min(...temps)) }), t('history.max', { value: fmt(Math.max(...temps)) }),
+      t('history.average', { value: fmt(temps.reduce((a, b) => a + b, 0) / temps.length) }),
+      t('history.heatTotal', { duration: duration(total(room.heat.filter(i => i.value > 0))) })]
+    : [t('history.noMeasure')];
   const opened = total(room.stripes.filter(i => i.value === 'OPEN_WINDOW_DETECTED'));
-  if (opened) parts.push(`fenêtre ouverte ${duration(opened)}`);
+  if (opened) parts.push(t('history.windowTotal', { duration: duration(opened) }));
   const lost = total(offline(room));
-  if (lost) parts.push(`sonde déconnectée ${duration(lost)}`);
+  if (lost) parts.push(t('history.lostTotal', { duration: duration(lost) }));
   return parts.join(' · ');
 }
 
 function table(room, x0, x1) {
   const details = node('details');
-  details.append(node('summary', 'Voir les données (tableau horaire)'));
-  const t = node('table');
+  details.append(node('summary', t('history.table')));
+  const grid = node('table');
   const head = node('tr');
-  for (const h of ['Heure', 'Température', 'Consigne', 'Humidité', 'Chauffe', 'État', 'Extérieur']) head.append(node('th', h));
-  t.append(head);
+  for (const h of ['time', 'temperature', 'target', 'humidity', 'heat', 'state', 'outside']) head.append(node('th', t('history.col.' + h)));
+  grid.append(head);
   for (let at = x0; at < x1; at += 3600000) {
     const tr = node('tr'), temp = pointAt(room.temperature, at), hum = pointAt(room.humidity, at);
     const target = intervalAt(room.target, at), heat = intervalAt(room.heat, at);
     tr.append(node('td', clock(at)), node('td', Number.isFinite(temp) ? fmt(temp) + ' °C' : '—'),
       node('td', !target ? '—' : target.value === null ? 'OFF' : fmt(target.value) + ' °C'),
-      node('td', Number.isFinite(hum) ? fmt(hum, 0) + ' %' : '—'), node('td', heat ? HEAT_NAMES[heat.value] : '—'),
-      node('td', STATE_NAMES[stateAt(room, at)] ?? '—'), node('td', weatherText(intervalAt(room.weather.condition, at))));
-    t.append(tr);
+      node('td', Number.isFinite(hum) ? fmt(hum, 0) + ' %' : '—'), node('td', heat ? heatName(heat.value) : '—'),
+      node('td', stateName(stateAt(room, at)) ?? '—'), node('td', weatherText(intervalAt(room.weather.condition, at))));
+    grid.append(tr);
   }
-  details.append(t);
+  details.append(grid);
   return details;
 }
 
@@ -329,7 +315,7 @@ function renderHistory() {
   const hours = ok.map(r => r.hoursInDay).find(Number.isInteger) ?? 24;
   const x1 = Math.max(...ok.map(r => r.to).filter(Number.isFinite), x0 + hours * 3600000);
   $('history-day-note').textContent = hours === 24 ? ''
-    : `Journée de ${hours} h (changement d’heure) : l’axe horaire en tient compte.`;
+    : t('history.dst', { hours });
   // Shared y-scales across rooms so the cards compare at a glance.
   const tValues = ok.flatMap(r => [...r.temperature.map(p => p[1]), ...r.target.filter(i => i.value !== null).map(i => i.value)]);
   const tStep = tValues.length && Math.max(...tValues) - Math.min(...tValues) > 8 ? 2 : 1;
@@ -350,39 +336,39 @@ function renderHistory() {
     const card = node('article', undefined, 'history-room');
     card.dataset.room = String(room.id);
     const head = node('div', undefined, 'history-head');
-    head.append(node('h2', room.name || 'Pièce ' + room.id));
+    head.append(node('h2', roomName(room)));
     card.append(head);
     if (room.error) {
-      card.append(node('p', 'Historique indisponible pour cette pièce'
-        + (room.status === 404 ? ' : tado° ne fournit pas de rapport pour ce jour.' : '.')
+      card.append(node('p', t('history.unavailable')
+        + (room.status === 404 ? t('history.noReport') : '.')
         + (room.status ? ' (HTTP ' + room.status + ')' : ''), 'error'));
       host.append(card); continue;
     }
     head.append(node('span', stats(room), 'stats'));
-    const readout = node('p', 'Survolez un graphique pour lire les valeurs.', 'readout');
+    const readout = node('p', t('history.hover'), 'readout');
     card.append(readout);
-    hoverCharts.push(t => {
-      if (t === null) { readout.textContent = 'Survolez un graphique pour lire les valeurs.'; return; }
-      const temp = pointAt(room.temperature, t), hum = pointAt(room.humidity, t);
-      const target = intervalAt(room.target, t), heat = intervalAt(room.heat, t);
-      readout.textContent = [clock(t),
-        'mesurée ' + (Number.isFinite(temp) ? fmt(temp) + ' °C' : '—'),
-        'consigne ' + (!target ? '—' : target.value === null ? 'OFF' : fmt(target.value) + ' °C'),
-        'humidité ' + (Number.isFinite(hum) ? fmt(hum, 0) + ' %' : '—'),
-        'chauffe ' + (heat ? HEAT_NAMES[heat.value] : '—'),
-        STATE_NAMES[stateAt(room, t)]].filter(Boolean).join(' · ');
+    hoverCharts.push(at => {
+      if (at === null) { readout.textContent = t('history.hover'); return; }
+      const temp = pointAt(room.temperature, at), hum = pointAt(room.humidity, at);
+      const target = intervalAt(room.target, at), heat = intervalAt(room.heat, at);
+      readout.textContent = [clock(at),
+        t('history.measured', { value: Number.isFinite(temp) ? fmt(temp) + ' °C' : '—' }),
+        t('history.target', { value: !target ? '—' : target.value === null ? 'OFF' : fmt(target.value) + ' °C' }),
+        t('history.humidity', { value: Number.isFinite(hum) ? fmt(hum, 0) + ' %' : '—' }),
+        t('history.heat', { value: heat ? heatName(heat.value) : '—' }),
+        stateName(stateAt(room, at))].filter(Boolean).join(' · ');
     });
     const gaps = offline(room);
-    plot(card, { width, height: 200, x0, x1, y0: t0, y1: t1, yStep: tStep, unit: '°', label: 'Température de ' + room.name,
+    plot(card, { width, height: 200, x0, x1, y0: t0, y1: t1, yStep: tStep, unit: '°', label: t('history.temperatureOf', { name: room.name }),
       shade: gaps, series: [
-        { name: 'Consigne', color: COLORS.target, kind: 'step', dash: '6 4', data: room.target },
-        { name: 'Mesurée', color: COLORS.temperature, kind: 'line', data: room.temperature },
+        { name: t('history.series.target'), color: COLORS.target, kind: 'step', dash: '6 4', data: room.target },
+        { name: t('history.series.measured'), color: COLORS.temperature, kind: 'line', data: room.temperature },
       ] });
-    strip(card, { width, x0, x1, label: 'Chauffe', blocks: heatBlocks(room) });
-    strip(card, { width, x0, x1, label: 'État', blocks: stateBlocks(room) });
+    strip(card, { width, x0, x1, label: t('history.strip.heat'), blocks: heatBlocks(room) });
+    strip(card, { width, x0, x1, label: t('history.strip.state'), blocks: stateBlocks(room) });
     plot(card, { width, height: 110, x0, x1, y0: h0, y1: h1, yStep: h1 - h0 > 40 ? 20 : 10, unit: ' %',
-      label: 'Humidité de ' + room.name, shade: gaps,
-      series: [{ name: 'Humidité', color: COLORS.humidity, kind: 'line', data: room.humidity }] });
+      label: t('history.humidityOf', { name: room.name }), shade: gaps,
+      series: [{ name: t('history.series.humidity'), color: COLORS.humidity, kind: 'line', data: room.humidity }] });
     const data = table(room, x0, x1);
     data.open = opened.has(String(room.id));
     card.append(data);
@@ -393,12 +379,12 @@ function renderHistory() {
 async function loadHistory() {
   if (!activeHome) return;
   const day = $('day').value;
-  say('Lecture de l’historique du ' + new Date(day + 'T12:00:00').toLocaleDateString('fr-FR', { dateStyle: 'full' }) + '…');
+  say(t('history.reading', { date: new Date(day + 'T12:00:00').toLocaleDateString(locale(), { dateStyle: 'full' }) }));
   historyData = await call('history', activeHome.id, activeHome.generation, day);
   historyDay = day;
   void updateCosts();
   renderHistory();
-  say(historyData.length ? '' : 'Aucune pièce de chauffage dans cette maison.');
+  say(historyData.length ? '' : t('history.noRoom'));
   // Today: the curves continue at once with what the bridge has sent since.
   if (historyDay === isoDay(new Date())) void pullLive();
 }

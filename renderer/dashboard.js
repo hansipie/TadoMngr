@@ -1,5 +1,6 @@
 /* Dashboard window: shows the summary built by the main process (src/dashboard.mjs). Read-only: no command, no request
-   to tado°. Redrawn when the main process says something changed, and every 30 s for the ages ("il y a 3 min"). */
+   to tado°. Redrawn when the main process says something changed, and every 30 s for the ages ("3 min ago"). The
+   summary carries the interface language chosen in the main window (renderer/i18n.js). */
 const $ = id => document.getElementById(id);
 let current = null;
 
@@ -9,14 +10,14 @@ function node(tag, text, className) {
   if (className) el.className = className;
   return el;
 }
-const celsius = v => (Number.isFinite(v) ? v.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' °C' : '— °C');
-const setpoint = v => (Number.isFinite(v) ? v.toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' °C' : '—');
-function age(t, now = Date.now()) {
-  const minutes = Math.floor((now - t) / 60000);
-  if (minutes < 1) return 'à l’instant';
-  if (minutes < 60) return `il y a ${minutes} min`;
-  if (minutes < 24 * 60) return `il y a ${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`;
-  return 'le ' + new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+const celsius = v => (Number.isFinite(v) ? v.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' °C' : '— °C');
+const setpoint = v => (Number.isFinite(v) ? v.toLocaleString(locale(), { maximumFractionDigits: 1 }) + ' °C' : '—');
+function age(at, now = Date.now()) {
+  const minutes = Math.floor((now - at) / 60000);
+  if (minutes < 1) return t('dash.justNow');
+  if (minutes < 60) return t('dash.minutesAgo', { minutes });
+  if (minutes < 24 * 60) return t('dash.hoursAgo', { hours: Math.floor(minutes / 60), minutes: String(minutes % 60).padStart(2, '0') });
+  return t('dash.on', { date: new Date(at).toLocaleString(locale(), { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) });
 }
 
 /* Small chart of the last hours (src/dashboard.mjs, CURVE_HOURS): heating periods as bands (stronger demand, darker
@@ -29,8 +30,7 @@ function svg(tag, attrs, parent) {
   parent?.append(el);
   return el;
 }
-const hour = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-const SOURCE = { bridge: 'valeurs du bridge', cloud: 'rapports tado°', mixed: 'valeurs du bridge, trous comblés par les rapports tado°' };
+const hour = ms => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 function chart(curve, span, name) {
   const values = [...curve.temperature.map(p => p[1]), ...curve.target.map(i => i.value).filter(Number.isFinite)];
   let lo = values.length ? Math.min(...values) : 18, hi = values.length ? Math.max(...values) : 22;
@@ -40,13 +40,13 @@ function chart(curve, span, name) {
   const x = t => LEFT + ((t - span.from) / (span.to - span.from)) * pw;
   const y = v => TOP + (1 - (v - lo) / (hi - lo)) * ph;
   const temps = curve.temperature.map(p => p[1]);
-  const label = `${name}, ${SOURCE[curve.source]} : `
-    + (temps.length ? `de ${celsius(Math.min(...temps))} à ${celsius(Math.max(...temps))}` : 'pas de température')
-    + `, chauffe pendant ${Math.round(curve.heat.reduce((s, i) => s + i.to - i.from, 0) / 60000)} min`;
+  const label = t('dash.chart', { name, source: t('dash.source.' + curve.source),
+    ...(temps.length ? { min: celsius(Math.min(...temps)), max: celsius(Math.max(...temps)) } : {}),
+    minutes: Math.round(curve.heat.reduce((s, i) => s + i.to - i.from, 0) / 60000) });
   const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'dash-chart', role: 'img', 'aria-label': label });
   for (const i of curve.heat) {
     const band = svg('rect', { x: x(i.from), y: TOP, width: Math.max(x(i.to) - x(i.from), 1), height: ph, class: `heat level-${Math.min(i.value, 3)}` }, root);
-    svg('title', {}, band).textContent = `Chauffe ${hour(i.from)}–${hour(i.to)}`;
+    svg('title', {}, band).textContent = t('dash.heatBand', { from: hour(i.from), to: hour(i.to) });
   }
   for (const v of [lo, hi]) {
     svg('line', { x1: LEFT, x2: W, y1: y(v), y2: y(v), class: 'grid' }, root);
@@ -84,33 +84,34 @@ function room(r, span) {
   const li = node('li', undefined, 'dash-room' + (r.online ? '' : ' offline') + (r.power === 'OFF' ? ' off' : ''));
   const name = node('span', r.name, 'dash-name');
   const temp = node('span', celsius(r.current), 'dash-temp');
-  const target = node('span', r.power === 'OFF' ? 'Éteint' : '→ ' + setpoint(r.target), 'dash-target');
+  const target = node('span', r.power === 'OFF' ? t('dash.off') : '→ ' + setpoint(r.target), 'dash-target');
   const humidity = node('span', Number.isFinite(r.humidity) ? Math.round(r.humidity) + ' %' : '', 'dash-humidity');
-  humidity.title = 'Humidité';
-  const state = node('span', !r.online ? 'Hors ligne' : r.heating ? 'Chauffe' : '', 'dash-state');
+  humidity.title = t('dash.humidity');
+  const state = node('span', !r.online ? t('dash.offline') : r.heating ? t('dash.heat') : '', 'dash-state');
   if (r.online && r.heating) state.dataset.tone = 'heat';
   li.append(name, temp, target, humidity, state);
   if (r.curve && span) li.append(chart(r.curve, span, r.name));
-  li.setAttribute('aria-label', `${r.name} : ${celsius(r.current)}, ${r.power === 'OFF' ? 'éteint' : 'consigne ' + setpoint(r.target)}`
-    + (Number.isFinite(r.humidity) ? `, humidité ${Math.round(r.humidity)} %` : '') + (!r.online ? ', hors ligne' : r.heating ? ', chauffe' : ''));
+  li.setAttribute('aria-label', t('dash.roomLabel', { name: r.name, temp: celsius(r.current), off: r.power === 'OFF', target: setpoint(r.target),
+    ...(Number.isFinite(r.humidity) ? { humidity: Math.round(r.humidity) } : {}), offline: !r.online, heating: r.heating }));
   return li;
 }
 
 function render(s = current) {
   if (!s) return;
   current = s;
+  // The main window's choice of language; the summary's own texts (status, alerts, quota) come in it already.
+  if (s.language) setLanguage(s.language);
   $('dash-home').textContent = s.home ?? 'Dashboard';
   $('dash-status').textContent = s.status;
   $('dash-status').dataset.tone = s.outage || s.mode === 'local' ? 'local' : s.mode === 'cloud' ? 'cloud' : '';
   $('dash-live').hidden = !s.live;
   if (s.live) {
     $('dash-live').dataset.tone = 'live';
-    $('dash-live').textContent = s.live.source === 'events' ? 'Temps réel' : 'Quasi temps réel';
-    $('dash-live').title = 'Valeurs du bridge en HomeKit, sans quota tado°.'
-      + (s.live.updatedAt ? ' Dernière valeur reçue ' + age(s.live.updatedAt) + '.' : '');
+    $('dash-live').textContent = s.live.source === 'events' ? t('live.events') : t('live.polling');
+    $('dash-live').title = t('dash.liveTitle') + (s.live.updatedAt ? t('dash.liveLast', { age: age(s.live.updatedAt) }) : '');
   }
   $('dash-presence').hidden = !s.presence;
-  $('dash-presence').textContent = s.presence === 'away' ? 'Présence : maison en mode absent' : 'Présence : à la maison';
+  $('dash-presence').textContent = s.presence === 'away' ? t('dash.away') : t('dash.home');
   $('dash-presence').dataset.tone = s.presence ?? '';
   $('dash-empty').hidden = s.ready;
   $('dash-rooms').replaceChildren(...s.rooms.map(r => room(r, s.span)));
@@ -118,26 +119,24 @@ function render(s = current) {
   const drawn = s.rooms.filter(r => r.curve);
   $('dash-legend').hidden = !drawn.length;
   const notes = [];
-  if (!drawn.length) notes.push('Pas de courbe pour l’instant : elles viennent des valeurs du bridge, que Tado° Manager '
-    + 'enregistre au fil de l’eau, et des rapports tado°, lus pour combler les trous (au plus une fois par heure).');
+  if (!drawn.length) notes.push(t('dash.noCurve'));
   else {
-    if (drawn.length < s.rooms.length) notes.push('Pas de courbe pour les autres pièces : aucune valeur sur cette période.');
-    if (s.span?.partial) notes.push(`Aucune valeur avant ${hour(s.span.since)} sur les 12 dernières heures, ni du bridge `
-      + 'ni des rapports tado° (pas encore lus, ou quota réservé aux commandes) : les courbes s’allongent au fil du temps.');
+    if (drawn.length < s.rooms.length) notes.push(t('dash.otherRooms'));
+    if (s.span?.partial) notes.push(t('dash.partial', { time: hour(s.span.since) }));
   }
   $('dash-curves-note').hidden = !s.ready || !notes.length;
   $('dash-curves-note').textContent = notes.join(' ');
   const sources = new Set(drawn.map(r => r.curve.source));
-  $('dash-legend-source').textContent = (s.span ? (s.span.partial ? `depuis ${hour(s.span.since)} · `
-    : `${Math.round((s.span.to - s.span.from) / 3600000)} dernières heures · `) : '')
-    + [sources.has('bridge') || sources.has('mixed') ? 'valeurs du bridge' : null,
-      sources.has('cloud') || sources.has('mixed') ? 'rapports tado°' : null].filter(Boolean).join(' et ');
+  $('dash-legend-source').textContent = (s.span ? (s.span.partial ? t('dash.since', { time: hour(s.span.since) })
+    : t('dash.lastHours', { hours: Math.round((s.span.to - s.span.from) / 3600000) })) : '')
+    + [sources.has('bridge') || sources.has('mixed') ? t('dash.source.bridge') : null,
+      sources.has('cloud') || sources.has('mixed') ? t('dash.source.cloud') : null].filter(Boolean).join(t('dash.and'));
   $('dash-alerts').replaceChildren(...s.alerts.map(text => node('li', text)));
   $('dash-quota').hidden = !s.quota || s.quota.alert;
   if (s.quota) $('dash-quota').textContent = s.quota.text;
   $('dash-age').textContent = s.readAt
-    ? `Dernière lecture des pièces ${age(s.readAt)}` + (s.live?.updatedAt ? ` · bridge ${age(s.live.updatedAt)}` : '')
-      + '. Le dashboard ne lit tado° que pour combler les trous des courbes, au plus une fois par heure.'
+    ? t('dash.readAt', { age: age(s.readAt) }) + (s.live?.updatedAt ? t('dash.bridgeAt', { age: age(s.live.updatedAt) }) : '')
+      + t('dash.readNote')
     : '';
 }
 

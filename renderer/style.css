@@ -364,6 +364,8 @@ footer { margin-top: 35px; line-height: 1.8; font-size: 12px; }
 /* Theme switch: shows the current choice (computer: system, sun: light, moon: dark). */
 #theme g { display: none; }
 #theme[data-theme="system"] .theme-system, #theme[data-theme="light"] .theme-light, #theme[data-theme="dark"] .theme-dark { display: inline; }
+/* Language switch: shows the current language's code (EN, FR). */
+#language { font-weight: 700; font-size: 11px; letter-spacing: .4px; }
 
 /* Status bar: home picker and session badges, fixed at the bottom of the window. */
 .statusbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
@@ -379,16 +381,16 @@ body:has(#statusbar:not([hidden])) main { padding-bottom: calc(var(--statusbar-h
 .statusbar #updated { margin-left: auto; font-variant-numeric: tabular-nums; }
 /* About */
 button.link { border-color: transparent; background: transparent; color: var(--muted-2); }
-/* The theme switch and the About button sit in the bottom right corner of the window, over the status bar's right
-   end when it shows. */
+/* The width, theme and language switches and the About button sit in the bottom right corner of the window, over
+   the status bar's right end when it shows. */
 .corner-actions { position: fixed; right: 16px; bottom: 16px; z-index: 11; display: flex; gap: 8px; }
 body:has(#statusbar:not([hidden])) .corner-actions { bottom: 7px; }
-.statusbar { padding-right: max(144px, 5%, calc((100% - 1240px) / 2 + 5%)); }
+.statusbar { padding-right: max(184px, 5%, calc((100% - 1240px) / 2 + 5%)); }
 /* Wide view (the corner's width button): the page takes the whole window width; the history shows two charts a row. */
 #wide g { display: none; }
 #wide[aria-pressed="false"] .wide-off, #wide[aria-pressed="true"] .wide-on { display: inline; }
 body.wide main { max-width: none; }
-body.wide .statusbar { padding-left: 5%; padding-right: max(144px, 5%); }
+body.wide .statusbar { padding-left: 5%; padding-right: max(184px, 5%); }
 #history-rooms.two-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 #history-rooms.two-cols > .weather { grid-column: 1 / -1; }
 #about-open { font-weight: 700; font-size: 16px; }

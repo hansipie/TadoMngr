@@ -35,6 +35,16 @@ try {
     lightPage: await new Promise(resolve => setTimeout(() => resolve(!matchMedia('(prefers-color-scheme: dark)').matches), 200)),
     themeInvalid: await window.tado.themeSet('neon'),
     themeKept: (await window.tado.theme()).value.theme,
+    // Language: none stored, so the system locale's; switching rewrites the page; an unknown value is refused.
+    languageDefault: (await window.tado.language()).value.language,
+    languageInvalid: await window.tado.languageSet('de'),
+    languageFrench: await (async () => { document.getElementById('language').click(); await new Promise(r => setTimeout(r, 300));
+      if (document.documentElement.lang !== 'fr') { document.getElementById('language').click(); await new Promise(r => setTimeout(r, 300)); }
+      return [document.documentElement.lang, document.getElementById('about-open').getAttribute('aria-label'), document.getElementById('login').textContent,
+        document.getElementById('language').textContent, (await window.tado.language()).value.language]; })(),
+    languageEnglish: await (async () => { document.getElementById('language').click(); await new Promise(r => setTimeout(r, 300));
+      return [document.documentElement.lang, document.getElementById('about-open').getAttribute('aria-label'), document.getElementById('login').textContent,
+        document.getElementById('language').textContent, (await window.tado.language()).value.language]; })(),
     // The page's scripts share one global scope: a name declared twice stops a whole script. One function of each.
     scripts: [typeof renderRooms, typeof updateHistoryCost, typeof renderQuota]
   }))()`);
@@ -43,9 +53,15 @@ try {
   assert.equal(result.loginVisible, true);
   assert.equal(result.nodeAvailable, false);
   assert.deepEqual(result.bridge, ['about', 'autopilot', 'autopilotSet', 'background', 'backgroundSet', 'command', 'connectivity', 'copySchedules', 'deviceStart', 'deviceWait', 'estimate', 'featureRead', 'featureWrite',
-    'history', 'homeAction', 'homes', 'identify', 'live', 'localDiscover', 'localForget', 'localPair', 'localStart', 'localStatus', 'login', 'logout', 'onEvent', 'quota',
+    'history', 'homeAction', 'homes', 'identify', 'language', 'languageSet', 'live', 'localDiscover', 'localForget', 'localPair', 'localStart', 'localStatus', 'login', 'logout', 'onEvent', 'quota',
     'reconcile', 'reconcileDone', 'schedule', 'setReserve', 'snapshot', 'startup', 'status', 'theme', 'themeSet']);
-  assert.equal(result.aboutButton, 'À propos');
+  assert.equal(result.aboutButton, result.languageDefault === 'fr' ? 'À propos' : 'About');
+  assert.ok(['en', 'fr'].includes(result.languageDefault));
+  assert.equal(result.languageInvalid.ok, false);
+  assert.equal(result.languageInvalid.error.code, 'INVALID_PARAMETER');
+  assert.deepEqual(result.languageFrench, ['fr', 'À propos', 'Se connecter avec tado°', 'FR', 'fr']);
+  assert.deepEqual(result.languageEnglish, ['en', 'About', 'Sign in with tado°', 'EN', 'en']);
+  assert.equal(JSON.parse((await import('node:fs')).readFileSync((await import('node:path')).join(app.getPath('userData'), 'ui-language.json'), 'utf8')).language, 'en');
   assert.equal(result.about.value.name, 'Tado° Manager');
   assert.equal(result.about.value.credit, 'ansicode');
   assert.equal(result.about.value.version, JSON.parse((await import('node:fs')).readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
@@ -89,6 +105,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 200));
     return { bridge: Object.keys(window.dashboard).sort(), tado: typeof window.tado, nodeAvailable: typeof require !== 'undefined',
       summary, status: document.getElementById('dash-status').textContent, empty: !document.getElementById('dash-empty').hidden,
+      lang: document.documentElement.lang, open: document.getElementById('dash-open').textContent,
       rooms: document.querySelectorAll('.dash-room').length, popup: window.open('https://unused.invalid') === null };
   })()`);
   assert.deepEqual(dash.bridge, ['onUpdate', 'openApp', 'summary']);
@@ -96,7 +113,11 @@ try {
   assert.equal(dash.nodeAvailable, false);
   assert.equal(dash.summary.ok, true);
   assert.equal(dash.summary.value.ready, false);
-  assert.equal(dash.status, 'Non connecté · surveillance de la connexion');
+  // The main window switched to English last: the dashboard follows it.
+  assert.equal(dash.summary.value.language, 'en');
+  assert.equal(dash.status, 'Not signed in · watching the connection');
+  assert.equal(dash.lang, 'en');
+  assert.equal(dash.open, 'Open Tado° Manager');
   assert.equal(dash.empty, true);
   assert.equal(dash.rooms, 0);
   assert.equal(dash.popup, true);
@@ -108,7 +129,7 @@ try {
   app.emit('second-instance', {}, [process.execPath, '--dashboard'], process.cwd());
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(BrowserWindow.getAllWindows().filter(w => w.webContents.getURL().endsWith('/renderer/dashboard.html')).length, 1);
-  console.log('SMOKE_OK: real Electron window, sandbox, preload, IPC, CSP, popup blocking, theme and dashboard.');
+  console.log('SMOKE_OK: real Electron window, sandbox, preload, IPC, CSP, popup blocking, theme, language and dashboard.');
   app.exit(0);
 } catch (error) {
   console.error(error);

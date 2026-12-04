@@ -23,6 +23,7 @@ import { localDate, reportDate } from '../src/client.mjs';
 import { Autostart, HIDDEN_FLAG, trayBitmap } from '../src/background.mjs';
 import { LEGACY, migrateLegacy } from '../src/migration.mjs';
 import { ThemeFile, validTheme } from '../src/theme.mjs';
+import { LanguageFile, languageOf, translator, validLanguage } from '../src/i18n.mjs';
 import { CURVE_HOURS, DASHBOARD_FLAG, SETTLE_MS, curveSpan, curves, gaps, summary } from '../src/dashboard.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
@@ -98,6 +99,21 @@ async function setTheme(theme) {
   nativeTheme.themeSource = theme;
   return { theme };
 }
+/* Interface language: English or French, the page's choice (renderer/i18n.js), kept between sessions. Without a
+   choice, the system locale decides. The tray menu, the notifications, the native dialogs and the dashboard's summary
+   follow it: t() gives their texts. */
+let languages = null, language = 'en';
+const languageFile = () => (languages ??= new LanguageFile({ file: path.join(app.getPath('userData'), 'ui-language.json') }));
+const t = (key, params) => translator(language)(key, params);
+async function loadLanguage() { language = (await languageFile().load()) ?? languageOf(app.getLocale()); }
+async function setLanguage(value) {
+  validLanguage(value);
+  await languageFile().save(value);
+  language = value;
+  updateTray();
+  dashboardChanged();
+  return { language };
+}
 
 function pairing() {
   const data = app.getPath('userData');
@@ -141,9 +157,9 @@ function liveRooms(homeId) {
    applies the copied programmes. Internet back: the cloud is the reference again; the local changes of the
    period are offered for reconciliation. The cloud session is kept in memory during the cut. */
 const NOTICES = {
-  outage: ['Internet coupé', 'Tado° Manager pilote le chauffage en local avec les programmes copiés.'],
-  online: ['Internet revenu', 'Le cloud tado° reprend la main. Ouvrez Tado° Manager pour réconcilier les changements faits hors ligne.'],
-  'online-login': ['Internet revenu', 'Le cloud tado° reprend la main. Reconnectez-vous dans Tado° Manager pour réconcilier.'],
+  outage: ['notice.outage.title', 'notice.outage.body'],
+  online: ['notice.online.title', 'notice.online.body'],
+  'online-login': ['notice.online.title', 'notice.onlineLogin.body'],
 };
 function notify(type) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tadomngr-event', type);
@@ -151,7 +167,7 @@ function notify(type) {
   dashboardChanged();
   if (NOTICES[type] && Notification.isSupported()) {
     const [title, body] = NOTICES[type];
-    const notice = new Notification({ title, body, silent: false });
+    const notice = new Notification({ title: t(title), body: t(body), silent: false });
     notice.on('click', showWindow);
     notice.show();
   }
@@ -172,8 +188,8 @@ const VERSION = (() => {
 const about = () => ({ ...ABOUT, version: VERSION });
 function showAbout() {
   const { name, version, credit } = about();
-  const options = { type: 'info', buttons: ['Fermer'], title: 'À propos de ' + name,
-    message: `${name} ${version}`, detail: `Pilotage du chauffage tado°.\nCrédit : ${credit}` };
+  const options = { type: 'info', buttons: [t('button.close')], title: t('about.title', { name }),
+    message: `${name} ${version}`, detail: t('about.detail', { credit }) };
   void (mainWindow && mainWindow.isVisible() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options));
 }
 /* Dashboard (issue #6): a compact, read-only window opened from the tray menu or with --dashboard. It shows the last
@@ -284,7 +300,7 @@ async function dashboardSummary() {
   const live = reading?.generation === 'CLASSIC' ? liveRooms(reading.homeId) : null;
   const drawn = reading ? await dashboardCurves() : {};
   return summary({ reading, live, mode: failover.mode, outage: failover.outage, status: trayState().text,
-    quota: quota.status(), settle, ...drawn });
+    quota: quota.status(), settle, language, ...drawn });
 }
 // A notice without data, like the main window's: the dashboard asks for its summary again.
 function dashboardChanged() {
@@ -316,10 +332,10 @@ function showDashboard() {
 }
 function trayState() {
   const driving = !!autopilot?.status().driving;
-  if (failover.outage) return { colour: 'local', text: driving ? 'Internet coupé · pilotage local actif' : 'Internet coupé · pilotage local à l’arrêt' };
-  if (failover.mode === 'local') return { colour: 'local', text: driving ? 'Mode local · pilotage automatique actif' : 'Mode local · pilotage manuel' };
-  if (failover.mode === 'cloud') return { colour: 'cloud', text: 'Mode cloud tado°' };
-  return { colour: 'idle', text: 'Non connecté · surveillance de la connexion' };
+  if (failover.outage) return { colour: 'local', text: driving ? t('tray.outageOn') : t('tray.outageOff') };
+  if (failover.mode === 'local') return { colour: 'local', text: driving ? t('tray.localOn') : t('tray.localOff') };
+  if (failover.mode === 'cloud') return { colour: 'cloud', text: t('tray.cloud') };
+  return { colour: 'idle', text: t('tray.idle') };
 }
 function updateTray() {
   if (!tray || tray.isDestroyed()) return;
@@ -329,10 +345,10 @@ function updateTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: text, enabled: false },
     { type: 'separator' },
-    { label: 'Ouvrir Tado° Manager', click: showWindow },
-    { label: 'Dashboard', click: showDashboard },
-    { label: 'À propos', click: showAbout },
-    { label: 'Quitter Tado° Manager', click: () => { quitting = true; app.quit(); } },
+    { label: t('tray.open'), click: showWindow },
+    { label: t('tray.dashboard'), click: showDashboard },
+    { label: t('tray.about'), click: showAbout },
+    { label: t('tray.quit'), click: () => { quitting = true; app.quit(); } },
   ]));
 }
 /* Every setImage makes Chromium write the picture to a new temporary folder and delete the previous one
@@ -416,7 +432,7 @@ function openLoginWindow() {
   const isolated = session.fromPartition('login-' + randomUUID());
   secureSession(isolated);
   const win = new BrowserWindow({
-    parent: mainWindow, width: 520, height: 760, title: 'Connexion tado°',
+    parent: mainWindow, width: 520, height: 760, title: t('login.title'),
     autoHideMenuBar: true,
     webPreferences: { session: isolated, nodeIntegration: false,
       contextIsolation: true, sandbox: true, webSecurity: true },
@@ -532,27 +548,20 @@ async function login() {
 /* Budget check before an operation that reaches the API. Throws when the quota cannot cover it.
    A read that would eat into the share reserved for heating commands needs an explicit yes. */
 const KIND = { homes: 'connexion', snapshot: 'pieces', history: 'historique', command: 'commandes', homeAction: 'commandes', identify: 'commandes', schedule: 'autres', copy: 'autres' };
-// The home (and room) a confirmation is about, by name: « Maison : Chez nous · pièce : Salon ».
-const where = ({ home, room }) => `Maison : ${home}` + (room ? ` · pièce : ${room}` : '');
-// What the confirmation of a home-wide action says.
-const HOME_ACTION_TEXT = {
-  away: ['Passer la maison en mode absent ?', 'Toutes les pièces suivent leur réglage « absent » jusqu’à votre retour (bouton « Retour à la maison »).'],
-  home: ['Repasser la maison en mode présent ?', 'Les pièces reprennent leurs consignes de présence.'],
-  off: ['Éteindre le chauffage de toutes les pièces ?', 'Jusqu’à la prochaine commande : le programme ne reprend que par « Programme ».'],
-  resume: ['Remettre toutes les pièces sur leur programme ?', 'Les commandes manuelles en cours, dans toutes les pièces, sont annulées.'],
-  boost: ['Boost : toutes les pièces à leur maximum pendant 30 minutes ?', 'Ensuite, chaque pièce reprend son programme.'],
-};
+// The home (and room) a confirmation is about, by name: "Home: Our flat · room: Living room".
+const where = ({ home, room }) => t('where.home', { home }) + (room ? t('where.room', { room }) : '');
+// The home-wide actions; their confirmation texts are homeAction.<kind> and homeAction.<kind>.detail (src/i18n.mjs).
+const HOME_ACTIONS = ['away', 'home', 'off', 'resume', 'boost'];
 async function budget(action, args) {
   const cost = client.cost(action, args);
   const verdict = quota.check(cost, { command: ['command', 'homeAction', 'identify'].includes(action) });
   if (!verdict.reserve) return;
   const { remaining, reserve } = quota.status();
   const result = await dialog.showMessageBox(mainWindow, {
-    type: 'warning', buttons: ['Annuler', 'Continuer'], defaultId: 0, cancelId: 0,
-    title: 'Quota tado° presque atteint',
-    message: `Cette lecture coûte ${cost.atLeast ? 'au moins ' : ''}${cost.requests} requête${cost.requests > 1 ? 's' : ''} `
-      + `et entame la réserve de ${reserve} gardée pour les commandes de chauffage.`,
-    detail: `Il reste ${remaining} requête${remaining > 1 ? 's' : ''} aujourd’hui sur ce compte tado° (tous appareils et applications confondus).`,
+    type: 'warning', buttons: [t('button.cancel'), t('button.continue')], defaultId: 0, cancelId: 0,
+    title: t('quota.title'),
+    message: t('quota.message', { atLeast: cost.atLeast, requests: cost.requests, reserve }),
+    detail: t('quota.detail', { remaining }),
   });
   if (result.response !== 1) throw new ProtocolError('QUOTA_RESERVE_DECLINED');
 }
@@ -578,12 +587,8 @@ async function localPair(target, pin) {
     bridge = { id: null, address: target.address, port: hapPort(target.port), name: '' };
   } else throw new ProtocolError('INVALID_ADDRESS');
   const result = await dialog.showMessageBox(mainWindow, {
-    type: 'warning', buttons: ['Annuler', 'Appairer'], defaultId: 0, cancelId: 0,
-    title: 'Appairer le bridge tado° avec Tado° Manager',
-    message: 'Tado° Manager deviendra le seul contrôleur HomeKit de ce bridge.',
-    detail: 'Apple Maison, Home Assistant (HomeKit) ou tout autre contrôleur HomeKit déjà appairé doit en être retiré '
-      + 'avant, sinon le bridge refusera. Ensuite, eux ne pourront plus le piloter en local. '
-      + 'Le code d’appairage figure sur l’étiquette du bridge (format 123-45-678).',
+    type: 'warning', buttons: [t('button.cancel'), t('button.pair')], defaultId: 0, cancelId: 0,
+    title: t('pair.title'), message: t('pair.message'), detail: t('pair.detail'),
   });
   if (result.response !== 1) return { cancelled: true };
   const paired = await link.pair(bridge, pin);
@@ -598,11 +603,8 @@ async function localForget() {
   const { store: s } = pairing();
   const record = await s.load().catch(() => null);
   const result = await dialog.showMessageBox(mainWindow, {
-    type: 'warning', buttons: ['Annuler', 'Oublier'], defaultId: 0, cancelId: 0,
-    title: 'Oublier le bridge',
-    message: 'Supprimer l’appairage HomeKit de Tado° Manager ?',
-    detail: 'Tado° Manager tente d’abord de se retirer du bridge, ce qui le libère pour un autre contrôleur. '
-      + 'Si le bridge est injoignable, il restera réservé : il faudra alors le réinitialiser (bouton maintenu plus de 10 s).',
+    type: 'warning', buttons: [t('button.cancel'), t('button.forget')], defaultId: 0, cancelId: 0,
+    title: t('forget.title'), message: t('forget.message'), detail: t('forget.detail'),
   });
   if (result.response !== 1) return { cancelled: true };
   let removed = false;
@@ -620,6 +622,9 @@ async function dispatch(action, args) {
   // Interface theme: local only, allowed at any time.
   if (action === 'theme') return { theme: nativeTheme.themeSource };
   if (action === 'themeSet') return setTheme(args[0]);
+  // Interface language: local only, allowed at any time.
+  if (action === 'language') return { language };
+  if (action === 'languageSet') return setLanguage(args[0]);
   // Values already received from the bridge: no request, allowed while another operation runs.
   if (action === 'live') return liveRooms(args[0]);
   if (action === 'autopilot') {
@@ -742,12 +747,11 @@ async function dispatch(action, args) {
         throw new ProtocolError('INVALID_COMMAND');
       }
       const result = await dialog.showMessageBox(mainWindow, {
-        type: 'question', buttons: ['Annuler', 'Confirmer'], defaultId: 0, cancelId: 0,
-        title: 'Commande sur un appareil réel',
-        message: command.action === 'resume' ? 'Reprendre le programme automatique ?'
-          : command.power === 'OFF' ? 'Éteindre le chauffage de cette pièce ?'
-          : 'Appliquer la consigne de ' + command.temperature + ' °C ?',
-        detail: where(client.names(home, generation, room)) + '. Cette action modifie votre installation.',
+        type: 'question', buttons: [t('button.cancel'), t('button.confirm')], defaultId: 0, cancelId: 0,
+        title: t('command.title'),
+        message: command.action === 'resume' ? t('command.resume')
+          : command.power === 'OFF' ? t('command.off') : t('command.set', { celsius: command.temperature }),
+        detail: where(client.names(home, generation, room)) + t('command.detail'),
       });
       if (result.response !== 1) return { cancelled: true };
       await budget('command', args);
@@ -764,14 +768,13 @@ async function dispatch(action, args) {
     }
     if (action === 'homeAction') {
       const [home, generation, kind] = args;
-      if (!Number.isSafeInteger(home) || !['CLASSIC', 'LINE_X'].includes(generation) || !Object.hasOwn(HOME_ACTION_TEXT, kind)) {
+      if (!Number.isSafeInteger(home) || !['CLASSIC', 'LINE_X'].includes(generation) || !HOME_ACTIONS.includes(kind)) {
         throw new ProtocolError('INVALID_COMMAND');
       }
-      const [message, detail] = HOME_ACTION_TEXT[kind];
       const result = await dialog.showMessageBox(mainWindow, {
-        type: 'question', buttons: ['Annuler', 'Confirmer'], defaultId: 0, cancelId: 0,
-        title: 'Commande sur toute la maison', message,
-        detail: detail + ' ' + where(client.names(home, generation)) + '. Cette action modifie votre installation.',
+        type: 'question', buttons: [t('button.cancel'), t('button.confirm')], defaultId: 0, cancelId: 0,
+        title: t('homeAction.title'), message: t(`homeAction.${kind}`),
+        detail: t(`homeAction.${kind}.detail`) + ' ' + where(client.names(home, generation)) + t('command.detail'),
       });
       if (result.response !== 1) return { cancelled: true };
       await budget('homeAction', args);
@@ -803,23 +806,15 @@ async function autopilotSet(patch) {
   if ('enabled' in patch && failover.mode !== 'local') throw new ProtocolError('LOCAL_NOT_CONNECTED');
   if (patch.failover === true && !(await autopilot.load()).failover) {
     const result = await dialog.showMessageBox(mainWindow, {
-      type: 'warning', buttons: ['Annuler', 'Activer'], defaultId: 0, cancelId: 0,
-      title: 'Relais automatique en cas de coupure',
-      message: 'Si internet est coupé, Tado° Manager passera seul en mode local et appliquera les programmes copiés.',
-      detail: 'La coupure est constatée après environ une minute d’échecs de connexion au serveur tado° (sans consommer de quota). '
-        + 'Au retour d’internet, le cloud redevient la référence et Tado° Manager vous propose, pièce par pièce, de rendre la main '
-        + 'au programme tado°. Fonctionne tant que Tado° Manager est ouvert.',
+      type: 'warning', buttons: [t('button.cancel'), t('button.enable')], defaultId: 0, cancelId: 0,
+      title: t('failover.title'), message: t('failover.message'), detail: t('failover.detail'),
     });
     if (result.response !== 1) return { cancelled: true, ...autopilot.status() };
   }
   if (patch.enabled === true && !autopilot.settings.enabled) {
     const result = await dialog.showMessageBox(mainWindow, {
-      type: 'warning', buttons: ['Annuler', 'Activer'], defaultId: 0, cancelId: 0,
-      title: 'Pilotage local automatique',
-      message: 'Tado° Manager appliquera lui-même les programmes copiés, sans demander de confirmation.',
-      detail: 'Dès l’activation, chaque pièce est remise sur le créneau en cours de son programme ; ensuite, une consigne '
-        + 'est envoyée à chaque changement de créneau. Une commande faite à la main reste en place jusqu’au créneau suivant. '
-        + 'Le pilotage continue fenêtre fermée tant que Tado° Manager tourne (icône dans la barre). Toutes les actions sont notées dans le journal.',
+      type: 'warning', buttons: [t('button.cancel'), t('button.enable')], defaultId: 0, cancelId: 0,
+      title: t('autopilot.title'), message: t('autopilot.message'), detail: t('autopilot.detail'),
     });
     if (result.response !== 1) return { cancelled: true, ...autopilot.status() };
   }
@@ -890,21 +885,19 @@ async function localDispatch(action, args) {
     validCommand(args);
     const [home, , room, command] = args;
     // For "Programme", the confirmation names exactly what will be sent, from the copied programme.
-    let resume = 'Rendre la main au mode automatique du thermostat ?';
+    let resume = t('local.resume');
     if (command.action === 'resume') {
       const { block } = local.resumePlan(home, room);
-      if (block) resume = block.power === 'OFF' ? `Appliquer le programme : chauffage éteint jusqu’à ${block.end} ?`
-        : `Appliquer le programme : ${block.celsius} °C jusqu’à ${block.end} ?`;
+      if (block) resume = block.power === 'OFF' ? t('local.resumeOff', { end: block.end })
+        : t('local.resumeOn', { celsius: block.celsius, end: block.end });
     }
     const result = await dialog.showMessageBox(mainWindow, {
-      type: 'question', buttons: ['Annuler', 'Confirmer'], defaultId: 0, cancelId: 0,
-      title: 'Commande locale sur un appareil réel',
+      type: 'question', buttons: [t('button.cancel'), t('button.confirm')], defaultId: 0, cancelId: 0,
+      title: t('local.title'),
       message: command.action === 'resume' ? resume
-        : command.power === 'OFF' ? 'Éteindre le chauffage de cette pièce ?'
-        : 'Appliquer la consigne de ' + command.temperature + ' °C ?',
-      detail: where({ home: local.homeName(home), room: local.roomName(home, room) || `Pièce ${room}` })
-        + '. Envoyée au bridge par HomeKit, sur le réseau local. '
-        + 'Sa durée suit le réglage de la pièce dans tado° : le choix de durée de Tado° Manager ne s’applique pas ici.',
+        : command.power === 'OFF' ? t('command.off') : t('command.set', { celsius: command.temperature }),
+      detail: where({ home: local.homeName(home), room: local.roomName(home, room) || t('room.name', { id: room }) })
+        + t('local.detail'),
     });
     if (result.response !== 1) return { cancelled: true };
     const plan = command.action === 'resume' ? local.resumePlan(home, room) : null;
@@ -959,17 +952,14 @@ async function migrate() {
   // Only from and to the default folders: a profile set elsewhere (smoke test) never touches the real data.
   if (app.getPath('userData') !== path.join(appData, app.getName())) return true;
   if (legacyRunning(oldDir)) {
-    dialog.showErrorBox('Tado° Manager', 'L’ancienne version (MyTado) est encore ouverte. Quittez-la (menu de son icône, '
-      + '« Quitter MyTado »), puis relancez Tado° Manager : ses données seront reprises.');
+    dialog.showErrorBox('Tado° Manager', t('migrate.running'));
     return false;
   }
   try {
     await migrateLegacy({ oldDir, newDir: app.getPath('userData'), decrypt: decryptLegacy,
       encrypt: text => { if (!cipher.available()) throw new Error('keyring'); return cipher.encrypt(text); } });
   } catch {
-    dialog.showErrorBox('Tado° Manager', 'Les données de l’ancienne version (MyTado) n’ont pas pu être reprises : '
-      + 'appairage du bridge et session tado° ne sont pas disponibles. Elles restent intactes dans '
-      + oldDir + ', et la reprise sera retentée au prochain lancement. Le trousseau du système doit être déverrouillé.');
+    dialog.showErrorBox('Tado° Manager', t('migrate.failed', { dir: oldDir }));
   }
   await autostart.adopt(path.join(path.dirname(autostart.file), LEGACY.desktop)).catch(() => {});
   return true;
@@ -985,6 +975,8 @@ app.on('before-quit', () => { quitting = true; });
 
 app.whenReady().then(async () => {
 await probeKeyring();
+// From the new data folder (the former version had no such file): the migration's messages already follow it.
+await loadLanguage();
 // Before anything reads the data folder.
 if (!(await migrate())) { app.exit(0); return; }
 secureSession(session.defaultSession);
