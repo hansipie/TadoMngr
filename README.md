@@ -21,7 +21,7 @@ chmod +x Tado-Manager-*-linux-x86_64.AppImage && ./Tado-Manager-*-linux-x86_64.A
 
 Les paquets ne sont pas signés : Windows SmartScreen demande « Informations complémentaires › Exécuter quand même », et macOS bloque la première ouverture (clic droit › Ouvrir, ou `xattr -dr com.apple.quarantine "/Applications/Tado-Manager.app"`).
 
-Publier une version : mettre à jour `version` dans `package.json`, puis pousser le tag correspondant (`git tag v1.1.0 && git push origin v1.1.0`). Le workflow peut aussi être lancé à la main (onglet Actions) : les paquets restent alors des artefacts du workflow.
+Publier une version : mettre à jour `version` dans `package.json`, puis pousser le tag correspondant (`git tag v1.1.0 && git push origin v1.1.0`). Le workflow peut aussi être lancé à la main (onglet Actions, ou `gh workflow run release.yml -f release_tag=v1.0.0`) : avec `release_tag`, les paquets sont ajoutés à la release de ce tag, qui doit exister et correspondre à la version de `package.json` ; sans, ils restent des artefacts du workflow.
 
 ### Depuis le dépôt
 
