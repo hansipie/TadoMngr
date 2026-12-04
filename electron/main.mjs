@@ -324,7 +324,7 @@ function trayState() {
 function updateTray() {
   if (!tray || tray.isDestroyed()) return;
   const { colour, text } = trayState();
-  tray.setImage(nativeImage.createFromBitmap(trayBitmap(colour), { width: 32, height: 32 }));
+  setTrayColour(colour);
   tray.setToolTip(`Tado° Manager · ${text}`);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: text, enabled: false },
@@ -335,11 +335,27 @@ function updateTray() {
     { label: 'Quitter Tado° Manager', click: () => { quitting = true; app.quit(); } },
   ]));
 }
+/* Every setImage makes Chromium write the picture to a new temporary folder and delete the previous one
+   (Linux, StatusNotifierItem). A tray host still reading the previous one then finds no file and shows a
+   placeholder for good (GNOME's AppIndicator extension: three dots). So the picture changes only when its
+   colour does, once that colour has held for a moment. */
+const trayImage = colour => nativeImage.createFromBitmap(trayBitmap(colour), { width: 32, height: 32 });
+let trayColour = null, trayColourTimer = null;
+function setTrayColour(colour) {
+  clearTimeout(trayColourTimer);
+  if (colour === trayColour) return;
+  trayColourTimer = setTimeout(() => {
+    if (!tray || tray.isDestroyed()) return;
+    trayColour = colour;
+    tray.setImage(trayImage(colour));
+  }, 2000);
+}
 // The tray exists once a bridge is paired: only then is there something to do in the background.
 async function ensureTray() {
   try { if (!(await pairing().store.load())) return false; } catch { return false; }
   if (!tray) {
-    tray = new Tray(nativeImage.createFromBitmap(trayBitmap('idle'), { width: 32, height: 32 }));
+    trayColour = trayState().colour;
+    tray = new Tray(trayImage(trayColour));
     tray.on('click', showWindow);
     setInterval(updateTray, 60000).unref?.();
   }
@@ -671,7 +687,7 @@ async function dispatch(action, args) {
         const result = await localForget();
         if (result.cancelled) void startLive();
         // Nothing left to do in the background: no tray, no watch, no autostart.
-        if (result.forgotten) { monitor?.stop(); tray?.destroy(); tray = null; await autostart.set(false).catch(() => {}); }
+        if (result.forgotten) { monitor?.stop(); tray?.destroy(); tray = null; trayColour = null; await autostart.set(false).catch(() => {}); }
         return result;
       }
       // Leaving the cloud session: the two modes never drive side by side. The live feed follows the new session.

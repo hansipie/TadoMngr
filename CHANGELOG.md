@@ -2,6 +2,12 @@
 
 Les changements notables de Tado° Manager sont notés ici. Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la numérotation suit le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Corrigé
+
+- L’icône de notification s’affiche de nouveau sous GNOME (extension AppIndicator), au lieu de trois petits points. Elle n’est plus remplacée juste après sa création ni toutes les minutes, mais seulement quand l’état change.
+
 ## [1.1.0] - 2026-12-04
 
 ### Ajouté
@@ -39,5 +45,6 @@ Première version publiée.
 - Reprise des données de l’ancienne application MyTado.
 - Paquets installables pour Linux, Windows et macOS, avec leurs sommes SHA-256.
 
+[Non publié]: https://github.com/hansipie/TadoMngr/compare/v1.1.0...HEAD
 [1.1.0]: https://github.com/hansipie/TadoMngr/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/hansipie/TadoMngr/releases/tag/v1.0.0
