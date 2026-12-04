@@ -26,6 +26,8 @@ import { ThemeFile, validTheme } from '../src/theme.mjs';
 import { CURVE_HOURS, DASHBOARD_FLAG, SETTLE_MS, curveSpan, curves, gaps, summary } from '../src/dashboard.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
+// The windows' icon (Linux and Windows; macOS takes the application's). Drawn from build/icon.svg.
+const windowIcon = path.join(directory, 'icon.png');
 const ui = pathToFileURL(path.join(directory, '../renderer/index.html')).href;
 const dashboardUi = pathToFileURL(path.join(directory, '../renderer/dashboard.html')).href;
 const quota = new Quota();
@@ -296,7 +298,7 @@ function showDashboard() {
   }
   const win = new BrowserWindow({
     width: 440, height: 720, minWidth: 360, minHeight: 400, title: 'Tado° Manager · Dashboard', show: false,
-    backgroundColor: windowBackground(), autoHideMenuBar: true,
+    backgroundColor: windowBackground(), autoHideMenuBar: true, icon: windowIcon,
     webPreferences: { preload: path.join(directory, 'dashboard-preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false },
   });
@@ -376,7 +378,7 @@ function secureSession(s) {
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1100, height: 800, minWidth: 700, minHeight: 600, title: 'Tado° Manager', show: !startHidden || !!mainWindow,
-    backgroundColor: windowBackground(), autoHideMenuBar: true,
+    backgroundColor: windowBackground(), autoHideMenuBar: true, icon: windowIcon,
     webPreferences: { preload: path.join(directory, 'preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true,
       webSecurity: true, webviewTag: false },
