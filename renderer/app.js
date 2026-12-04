@@ -1373,6 +1373,11 @@ $('wide').addEventListener('click', () => {
   window.dispatchEvent(new Event('resize'));
 });
 
+/* The status bar wraps onto more lines when the window is narrow: the page keeps room for its actual height. */
+new ResizeObserver(([entry]) => {
+  document.body.style.setProperty('--statusbar-height', Math.ceil(entry.borderBoxSize[0].blockSize) + 'px');
+}).observe($('statusbar'));
+
 /* About: name, version (from package.json, via the main process) and credit. Usable at any time. */
 $('about-open').addEventListener('click', async () => {
   try {

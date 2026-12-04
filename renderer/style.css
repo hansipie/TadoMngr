@@ -366,13 +366,16 @@ footer { margin-top: 35px; line-height: 1.8; font-size: 12px; }
 #theme[data-theme="system"] .theme-system, #theme[data-theme="light"] .theme-light, #theme[data-theme="dark"] .theme-dark { display: inline; }
 
 /* Status bar: home picker and session badges, fixed at the bottom of the window. */
-.statusbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; align-items: center; gap: 12px;
+.statusbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
   padding: 6px max(5%, calc((100% - 1240px) / 2 + 5%)); background: var(--surface); border-top: 1px solid var(--border);
   box-shadow: 0 -2px 8px rgb(var(--shadow) / .05); font-size: 13px; margin: 0; line-height: normal; }
 .statusbar .home-picker { font-size: 13px; }
 .statusbar .select-wrap select { min-width: 200px; padding: 5px 36px 5px 10px; border-radius: 8px; font-size: 13px; }
 .statusbar .select-wrap::after { right: 13px; width: 6px; height: 6px; }
-body:has(#statusbar:not([hidden])) main { padding-bottom: 70px; }
+/* Short of room, the items go to a second line rather than squeezing: a badge keeps its text on one line. The page keeps
+   room for the bar's actual height (--statusbar-height, set by app.js when it changes). */
+.statusbar > * { flex: none; white-space: nowrap; }
+body:has(#statusbar:not([hidden])) main { padding-bottom: calc(var(--statusbar-height, 46px) + 24px); }
 .statusbar #updated { margin-left: auto; font-variant-numeric: tabular-nums; }
 /* About */
 button.link { border-color: transparent; background: transparent; color: var(--muted-2); }
