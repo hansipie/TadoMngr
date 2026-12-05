@@ -1,6 +1,6 @@
 {
   "name": "tadomngr",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "Independent Electron client for the classic tado° and tado° X protocol",
   "license": "GPL-3.0-or-later",

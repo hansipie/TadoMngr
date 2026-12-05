@@ -224,11 +224,23 @@ test('live feed follows the HomeKit session: events, periodic reading without th
     await sleep(40);
     assert.equal(live.status().source, 'events');
     assert.ok(link.subscribes >= 2);
+    // A failed safety reading does not freeze the time of the last values while events keep arriving.
+    local.poll = async () => { polls++; throw new ProtocolError('LOCAL_UNREACHABLE'); };
+    link.emit('lost');
+    await sleep(25);
+    assert.equal(live.status().error, 'LOCAL_UNREACHABLE');
+    const frozen = live.status().updatedAt;
+    await sleep(5);
+    link.emit('change');
+    await sleep(15);
+    assert.ok(live.status().updatedAt > frozen);
+    local.poll = async () => { polls++; };
     // A bridge without events is read periodically.
     link.events = false;
     link.emit('connected');
     await sleep(70);
     assert.equal(live.status().source, 'polling');
+    assert.equal(live.status().error, null);
     const before = polls;
     await sleep(50);
     assert.ok(polls > before);

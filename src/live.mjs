@@ -19,12 +19,13 @@ export class LiveFeed extends EventEmitter {
   #attaching = null;
   #updatedAt = null;
   #error = null;
+  #pushed = false;           // values pushed by the bridge since the last flush: fresh, whatever the last reading
   constructor({ link, local, now = () => Date.now(), pollMs = 30000, safetyMs = 300000, retryMs = 60000, settleMs = 250 }) {
     super();
     Object.assign(this, { link, local, now, pollMs, safetyMs, retryMs, settleMs });
     link.on('connected', () => { void this.#attach(); });
     link.on('closed', () => this.#detach());
-    link.on('change', () => this.#changed());
+    link.on('change', () => { this.#pushed = true; this.#changed(); });
     link.on('lost', () => {
       this.#source = 'polling';
       this.#schedulePoll();
@@ -96,7 +97,10 @@ export class LiveFeed extends EventEmitter {
     if (this.#flush) return;
     this.#flush = setTimeout(() => {
       this.#flush = null;
-      if (this.#error === null && this.link.connected) this.#updatedAt = this.now();
+      /* Fresh values: a successful reading, or values pushed by the bridge. A failed safety reading must not hide
+         the events that keep arriving (the time shown would stay at the last successful reading). */
+      if (this.link.connected && (this.#error === null || this.#pushed)) this.#updatedAt = this.now();
+      this.#pushed = false;
       this.emit('update');
     }, this.settleMs);
     this.#flush.unref?.();

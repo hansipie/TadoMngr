@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/hansipie/TadoMngr/actions/workflows/test.yml"><img src="https://github.com/hansipie/TadoMngr/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
   <a href="https://github.com/hansipie/TadoMngr/actions/workflows/release.yml"><img src="https://github.com/hansipie/TadoMngr/actions/workflows/release.yml/badge.svg" alt="Packages"></a>
-  <a href="https://github.com/hansipie/TadoMngr/releases"><img src="https://img.shields.io/badge/version-1.2.0-019f8c" alt="Version 1.2.0"></a>
+  <a href="https://github.com/hansipie/TadoMngr/releases"><img src="https://img.shields.io/badge/version-1.2.1-019f8c" alt="Version 1.2.1"></a>
   <img src="https://img.shields.io/badge/Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-007d70" alt="Linux, Windows, macOS">
   <img src="https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white" alt="Electron 45">
   <img src="https://img.shields.io/badge/interface-English%20%C2%B7%20fran%C3%A7ais-2cc4ad" alt="Interface in English and French">

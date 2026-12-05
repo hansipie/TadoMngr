@@ -96,7 +96,14 @@ function room(r, span) {
   return li;
 }
 
-function render(s = current) {
+// Redrawing empties then refills the page: its height collapses meanwhile and the browser clamps the scroll
+// position to the top. Remember it and put it back afterwards.
+function keepScroll(draw) {
+  const x = window.scrollX, y = window.scrollY;
+  try { return draw(); } finally { if (window.scrollX !== x || window.scrollY !== y) window.scrollTo(x, y); }
+}
+function render(s = current) { keepScroll(() => drawSummary(s)); }
+function drawSummary(s) {
   if (!s) return;
   current = s;
   // The main window's choice of language; the summary's own texts (status, alerts, quota) come in it already.

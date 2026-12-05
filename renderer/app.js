@@ -66,6 +66,15 @@ function node(tag, text, className) {
   return el;
 }
 function numeric(value) { return Number.isFinite(value) ? value.toLocaleString(locale(), { maximumFractionDigits: 1 }) : '—'; }
+// Redrawing empties then refills a container: the page height collapses meanwhile and the browser clamps the
+// scroll position to the top. Remember it (window and the given scrolling elements) and put it back afterwards.
+function keepScroll(draw, ...scrollers) {
+  const x = window.scrollX, y = window.scrollY, inner = scrollers.filter(Boolean).map(el => [el, el.scrollTop]);
+  try { return draw(); } finally {
+    if (window.scrollX !== x || window.scrollY !== y) window.scrollTo(x, y);
+    for (const [el, top] of inner) if (el.scrollTop !== top) el.scrollTop = top;
+  }
+}
 const knownAway = new Map();
 // When the rooms were last read (the status bar says it).
 let updatedAt = null;
@@ -581,7 +590,8 @@ function flipCard(card, open) {
   }
   else front.focus({ preventScroll: true });
 }
-function renderRooms() {
+function renderRooms() { keepScroll(drawRooms); }
+function drawRooms() {
   // The tiles have their own grid, so that the home actions below them do not take a tile's row height.
   const tiles = node('div', undefined, 'tiles');
   $('rooms').replaceChildren(tiles);
@@ -744,7 +754,8 @@ function deviceRow(device, room) {
   }
   return row;
 }
-function renderDevices() {
+function renderDevices() { keepScroll(drawDevices); }
+function drawDevices() {
   const section = $('devices');
   section.replaceChildren();
   if (!activeHome) return;
@@ -1013,7 +1024,8 @@ async function refreshLocal() {
   else await openLocal();
 }
 let localShown = null;
-function renderLocal(status) {
+function renderLocal(status) { keepScroll(() => drawLocal(status)); }
+function drawLocal(status) {
   localShown = status;
   $('local-panel').hidden = false;
   $('local-pair').hidden = status.paired; $('local-ready').hidden = !status.paired;
@@ -1144,7 +1156,8 @@ function showLocalState(tone, label) {
   $('sb-local').title = tone === null ? '' : t('ap.localTitle', { label });
 }
 let autopilotOpened = false;
-function renderAutopilot(state) {
+function renderAutopilot(state) { keepScroll(() => drawAutopilot(state), $('ap-journal')); }
+function drawAutopilot(state) {
   const { settings } = state;
   $('ap-failover').checked = settings.failover;
   $('ap-enabled').checked = settings.enabled;

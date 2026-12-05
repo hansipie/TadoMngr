@@ -2,6 +2,13 @@
 
 All notable changes to Tado° Manager are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2026-12-04
+
+### Fixed
+
+- The time of the last real-time values no longer stays frozen after a failed check read: values pushed by the bridge count as fresh again.
+- Automatic refreshes (history, rooms, devices, settings, autopilot journal, dashboard) no longer bring the page back to the top: the scroll position is kept.
+
 ## [1.2.0] - 2026-12-04
 
 ### Added
@@ -63,6 +70,7 @@ First published release.
 - Takeover of the data from the former MyTado app.
 - Installable packages for Linux, Windows and macOS, with their SHA-256 checksums.
 
+[1.2.1]: https://github.com/hansipie/TadoMngr/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/hansipie/TadoMngr/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/hansipie/TadoMngr/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/hansipie/TadoMngr/compare/v1.0.0...v1.1.0

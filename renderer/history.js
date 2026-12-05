@@ -61,6 +61,7 @@ const weatherEmoji = { sun: '☀️', partly: '⛅', cloud: '☁️', rain: '�
 const GAP_MS = 60 * 60 * 1000; // a line is broken when the probe skipped more than an hour
 const MARGIN = { left: 46, right: 92, top: 12, bottom: 24 };
 let historyData = null, historyDay = null, hoverCharts = [], resizeTimer = null;
+let historyRollover = false;
 
 const pad2 = n => String(n).padStart(2, '0');
 const isoDay = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -302,7 +303,8 @@ function table(room, x0, x1) {
   return details;
 }
 
-function renderHistory() {
+function renderHistory() { keepScroll(drawHistory); }
+function drawHistory() {
   const host = $('history-rooms');
   // Data tables opened by the user stay open across redraws.
   const opened = new Set([...host.querySelectorAll('article[data-room] details[open]')].map(d => d.closest('article').dataset.room));
@@ -378,7 +380,10 @@ function renderHistory() {
 
 async function loadHistory() {
   if (!activeHome) return;
+  syncHistoryCalendar();
   const day = $('day').value;
+  if (day < $('day').min || day > $('day').max) return;
+  historyRollover = false;
   say(t('history.reading', { date: new Date(day + 'T12:00:00').toLocaleDateString(locale(), { dateStyle: 'full' }) }));
   historyData = await call('history', activeHome.id, activeHome.generation, day);
   historyDay = day;
@@ -443,12 +448,30 @@ function scheduleLiveRedraw() {
 }
 $('history-rooms').addEventListener('pointerenter', () => { pointerInHistory = true; });
 $('history-rooms').addEventListener('pointerleave', () => { pointerInHistory = false; if (liveDirty) scheduleLiveRedraw(); });
-// Without any change from the bridge, the curves still reach "now" every minute.
-setInterval(() => {
-  if (!$('history').hidden && historyData && historyDay === isoDay(new Date())) void pullLive();
-}, 60000);
+function syncHistoryCalendar() {
+  const input = $('day'), now = new Date(), today = isoDay(now);
+  if (input.max === today) return;
+  const previousToday = input.max;
+  now.setDate(now.getDate() - 366);
+  input.min = isoDay(now);
+  input.max = today;
+  // Follow the current day across midnight when it was selected.
+  if (input.value === previousToday) {
+    input.value = today;
+    historyRollover = !!previousToday;
+  }
+}
+
+function refreshHistoryDay() {
+  syncHistoryCalendar();
+  if ($('history').hidden || !activeHome) return;
+  if (historyRollover && $('day').value === $('day').max) void run(loadHistory);
+  // Without any change from the bridge, the curves still reach "now" every minute.
+  else if (historyData && historyDay === $('day').max) void pullLive();
+}
 
 function shiftDay(delta) {
+  syncHistoryCalendar();
   const d = new Date($('day').value + 'T12:00:00');
   d.setDate(d.getDate() + delta);
   const value = isoDay(d);
@@ -466,8 +489,9 @@ function showView(view) {
     $('tab-' + id).setAttribute('aria-selected', String(id === name));
   }
   if (name === 'devices') renderDevices();
+  if (history) syncHistoryCalendar();
   updateHistoryCost();
-  if (history && !historyData) run(loadHistory);
+  if (history && (!historyData || (historyRollover && $('day').value === $('day').max))) run(loadHistory);
   else if (history && liveDirty) scheduleLiveRedraw();
 }
 
@@ -478,15 +502,16 @@ function resetHistory() {
   $('history-rooms').replaceChildren();
 }
 
-(() => {
-  const today = new Date(), oldest = new Date();
-  oldest.setDate(oldest.getDate() - 366);
-  $('day').max = isoDay(today); $('day').min = isoDay(oldest); $('day').value = isoDay(today);
-})();
+syncHistoryCalendar();
+setInterval(refreshHistoryDay, 60000);
+window.addEventListener('focus', refreshHistoryDay);
 $('tab-rooms').addEventListener('click', () => showView(false));
 $('tab-history').addEventListener('click', () => showView(true));
 $('tab-devices').addEventListener('click', () => showView('devices'));
-$('history-load').addEventListener('click', () => { if ($('day').reportValidity()) run(loadHistory); });
+$('history-load').addEventListener('click', () => {
+  syncHistoryCalendar();
+  if ($('day').reportValidity()) run(loadHistory);
+});
 $('day-prev').addEventListener('click', () => shiftDay(-1));
 $('day-next').addEventListener('click', () => shiftDay(1));
 window.addEventListener('resize', () => {
