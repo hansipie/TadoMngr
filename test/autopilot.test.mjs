@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { Autopilot, DEFAULTS, SettingsFile, decide, validSettings } from '../src/autopilot.mjs';
+import { Autopilot, DEFAULTS, SettingsFile, decide, rangeAround, validSettings } from '../src/autopilot.mjs';
 import { Journal } from '../src/journal.mjs';
 import { LocalHistory } from '../src/local-history.mjs';
 import { ProtocolError } from '../src/transport.mjs';
@@ -34,10 +34,11 @@ function fixture(rooms) {
   const local = { connected: true,
     async homes() { return [{ id: 42, name: 'Maison', generation: 'CLASSIC' }]; },
     async snapshot() { return rooms.map(r => ({ ...r })); },
-    async setRoom(home, id, { power, celsius }) {
+    async setRoom(home, id, { power, celsius }, stillNeeded = () => true) {
+      const r = rooms.find(x => x.id === id);
+      if (!stillNeeded(r)) return null;
       writes.push([id, power, celsius]);
       if (failNext) { failNext = false; throw new ProtocolError('LOCAL_WRITE_FAILED'); }
-      const r = rooms.find(x => x.id === id);
       Object.assign(r, { power, target: power === 'ON' ? celsius : r.target });
       return { power, celsius: power === 'ON' ? celsius : null };
     } };
@@ -122,6 +123,197 @@ test('away caps the setpoint; an open window turns heating off for 15 minutes th
     const reasons = (await p.journal.list()).map(e => e.reason).reverse();
     assert.deepEqual(reasons, ['absence', 'programme', 'fenetre', 'programme']);
   } finally { await rm(p.dir, { recursive: true, force: true }); }
+});
+
+test('temperature ranges work independently of schedules and hold each phase between thresholds', async t => {
+  const p = await pilot([
+    room({ program: null, current: 20, power: 'OFF' }),
+    room({ id: 2, current: 19, power: 'OFF' }),
+  ], {});
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  await Promise.all([
+    p.autopilot.updateRange(42, p.rooms[0], { min: 19, max: 21 }),
+    p.autopilot.updateRange(42, p.rooms[1], { min: 20, max: 22 }),
+  ]);
+  assert.deepEqual((await p.file.load()).ranges, {
+    '42:1': { min: 19, max: 21 }, '42:2': { min: 20, max: 22 },
+  });
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, [[2, 'ON', 22]]);
+  for (const current of [19, 20, 20.9, 21, 20, 19.1, 19]) {
+    p.rooms[0].current = current;
+    p.advance(MIN);
+    await p.autopilot.tick();
+  }
+  assert.deepEqual(p.writes, [[2, 'ON', 22], [1, 'ON', 21], [1, 'OFF', null], [1, 'ON', 21]]);
+  assert.equal((await p.journal.list({ limit: 1 }))[0].reason, 'seuils');
+  p.rooms[0].target = 18;
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes.at(-1), [1, 'ON', 21], 'restore an expired HomeKit command');
+  await p.autopilot.updateRange(42, p.rooms[0], null);
+  const writes = p.writes.length;
+  await p.autopilot.tick();
+  assert.equal(p.writes.length, writes, 'leave the setting in place when programme control is disabled');
+  await p.autopilot.update({ enabled: true });
+  await p.autopilot.updateRange(42, p.rooms[1], null);
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes.at(-1), [2, 'ON', 20], 'resume the current copied block');
+});
+
+test('a range respects manual control until the next phase and still applies window and frost protection', async t => {
+  const p = await pilot([room({ current: 20, target: 21 })], { openWindow: true });
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  await p.autopilot.updateRange(42, p.rooms[0], { min: 19, max: 21 });
+  await p.autopilot.tick();
+  p.autopilot.noteManual(42, 1);
+  p.rooms[0].target = 23;
+  p.rooms[0].current = 20.5;
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, []);
+  assert.equal(p.autopilot.status().rangeStates['42:1'], 'manual');
+  p.rooms[0].current = 21;
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, [[1, 'OFF', null]]);
+  p.advance(11 * MIN);
+  p.rooms[0].current = 19;
+  await p.autopilot.tick();
+  p.advance(MIN);
+  p.rooms[0].current = 17.4;
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes.at(-1), [1, 'OFF', null]);
+  assert.equal(p.autopilot.status().rangeStates['42:1'], 'window');
+  p.rooms[0].current = 4;
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes.at(-1), [1, 'ON', 7]);
+  assert.equal(p.autopilot.status().rangeStates['42:1'], 'frost');
+  p.advance(15 * MIN);
+  p.rooms[0].current = 19.5;
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes.at(-1), [1, 'ON', 21]);
+});
+
+test('a manual command that keeps the room from the other threshold ends after 2 hours', async t => {
+  for (const [manual, start, held, expected] of [
+    [{ power: 'OFF' }, 20, 12, [1, 'ON', 21]],
+    [{ power: 'ON', target: 24 }, 22, 24, [1, 'OFF', null]],
+  ]) {
+    const p = await pilot([room({ current: start, target: 21, program: null })], {});
+    t.after(() => rm(p.dir, { recursive: true, force: true }));
+    await p.autopilot.updateRange(42, p.rooms[0], { min: 19, max: 21 });
+    await p.autopilot.tick();
+    const writes = p.writes.length;
+    Object.assign(p.rooms[0], manual);
+    p.autopilot.noteManual(42, 1);
+    p.rooms[0].current = held;
+    p.advance(119 * MIN); await p.autopilot.tick();
+    assert.equal(p.writes.length, writes);
+    assert.equal(p.autopilot.status().rangeStates['42:1'], 'manual');
+    p.advance(MIN); await p.autopilot.tick();
+    assert.deepEqual(p.writes.slice(writes), [expected]);
+  }
+});
+
+test('an open-window pause replaces the manual command and the range resumes afterwards', async t => {
+  const p = await pilot([room({ current: 20, target: 21, program: null })], { openWindow: true });
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  await p.autopilot.updateRange(42, p.rooms[0], { min: 19, max: 21 });
+  await p.autopilot.tick();
+  p.rooms[0].target = 22;
+  p.autopilot.noteManual(42, 1);
+  p.advance(MIN); await p.autopilot.tick();
+  assert.deepEqual(p.writes, []);
+  p.rooms[0].current = 18.4;
+  p.advance(MIN); await p.autopilot.tick();
+  assert.deepEqual(p.writes, [[1, 'OFF', null]]);
+  p.advance(16 * MIN); await p.autopilot.tick();
+  assert.deepEqual(p.writes, [[1, 'OFF', null], [1, 'ON', 21]]);
+});
+
+test('a range follows the delta of its room around the temperature of the card', async t => {
+  const p = await pilot([room({ current: 20, target: 21, program: null })], {});
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  assert.equal(p.autopilot.delta(42, 1), 0.5);
+  await p.autopilot.updateRange(42, p.rooms[0], rangeAround(20.3, p.autopilot.delta(42, 1)));
+  assert.deepEqual((await p.file.load()).ranges['42:1'], { min: 19.8, max: 20.8 });
+  await p.autopilot.updateDelta(42, 1, 0.2);
+  assert.deepEqual((await p.file.load()).ranges['42:1'], { min: 20.1, max: 20.5 });
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, [[1, 'ON', 20.5]]);
+  assert.deepEqual(p.autopilot.sent(42, 1), { power: 'ON', celsius: 20.5 });
+  await p.autopilot.updateRange(42, p.rooms[0], null);
+  await p.autopilot.updateDelta(42, 1, 1);
+  const saved = await p.file.load();
+  assert.deepEqual([saved.ranges, saved.deltas], [{}, { '42:1': 1 }], 'the delta alone turns nothing on');
+  for (const delta of [0, -1, 0.25, 6, NaN, null]) assert.throws(() => p.autopilot.updateDelta(42, 1, delta), { code: 'INVALID_PARAMETER' });
+  assert.deepEqual(validSettings({ deltas: { '42:1': 0.3, '42:2': 9, x: 1 } }).deltas, { '42:1': 0.3 });
+});
+
+test('away caps a range, ends a manual hold and gives the range back on return', async t => {
+  const p = await pilot([room({ current: 19, target: 21, program: null })], {});
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  await p.autopilot.updateRange(42, p.rooms[0], { min: 19, max: 21 });
+  await p.autopilot.tick();
+  p.rooms[0].target = 23;
+  p.autopilot.noteManual(42, 1);
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, []);
+  await p.autopilot.update({ away: true });
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, [[1, 'ON', 16]]);
+  assert.equal(p.autopilot.status().rangeStates['42:1'], 'away');
+  await p.autopilot.update({ away: false });
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, [[1, 'ON', 16], [1, 'ON', 21]]);
+});
+
+test('ranges validate thermostat constraints, wait for a usable reading and retry failed writes', async t => {
+  const p = await pilot([room({ current: null, power: 'OFF' })], {});
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  for (const [min, max] of [[21, 21], [19, 18], [4, 21], [19, 25.1], [19, 21.05], [null, 21]]) {
+    assert.throws(() => p.autopilot.updateRange(42, p.rooms[0], { min, max }), { code: 'INVALID_TEMPERATURE_RANGE' });
+  }
+  await p.autopilot.updateRange(42, p.rooms[0], { min: 19, max: 21 });
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, []);
+  assert.equal(p.autopilot.status().rangeStates['42:1'], 'waiting');
+  p.rooms[0].current = 18;
+  p.fail();
+  await p.autopilot.tick();
+  assert.equal(p.autopilot.status().rangeStates['42:1'], 'retry');
+  p.advance(4 * MIN);
+  await p.autopilot.tick();
+  assert.equal(p.writes.length, 1);
+  p.advance(MIN);
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, [[1, 'ON', 21], [1, 'ON', 21]]);
+  assert.equal(p.rooms[0].target, 21);
+});
+
+test('local takeover uses saved ranges and rejects an unmapped thermostat with a reused accessory id', async t => {
+  const p = await pilot([room({ current: 18, power: 'OFF', program: null, devices: [{ serial: 'thermostat-1' }] })], { failover: true });
+  t.after(() => { p.autopilot.stop(); return rm(p.dir, { recursive: true, force: true }); });
+  p.local.homes = async () => [{ id: 0 }];
+  await p.autopilot.updateRange(0, p.rooms[0], { min: 19, max: 21 });
+  p.autopilot.outage = true;
+  p.rooms[0].devices = [{ serial: 'thermostat-2' }];
+  await p.autopilot.start();
+  assert.deepEqual(p.writes, []);
+  p.rooms[0].devices = [{ serial: 'thermostat-1' }];
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, [[1, 'ON', 21]]);
+
+  const snapshot = p.local.snapshot;
+  let release, reading;
+  const entered = new Promise(resolve => { reading = resolve; });
+  const waiting = new Promise(resolve => { release = resolve; });
+  p.local.snapshot = async () => { reading(); await waiting; return snapshot(); };
+  p.rooms[0].current = 22;
+  const tick = p.autopilot.tick();
+  await entered;
+  p.autopilot.stop();
+  release();
+  await tick;
+  assert.deepEqual(p.writes, [[1, 'ON', 21]], 'stop cancels the rest of the pass on return to cloud');
 });
 
 test('the local history is recorded when values change and read back like a dayReport', async () => {

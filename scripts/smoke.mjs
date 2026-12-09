@@ -52,15 +52,87 @@ try {
   assert.equal(result.heading, 'Tado° Manager');
   assert.equal(result.loginVisible, true);
   assert.equal(result.nodeAvailable, false);
-  assert.deepEqual(result.bridge, ['about', 'autopilot', 'autopilotSet', 'background', 'backgroundSet', 'command', 'connectivity', 'copySchedules', 'deviceStart', 'deviceWait', 'estimate', 'featureRead', 'featureWrite',
+  assert.deepEqual(result.bridge, ['about', 'autopilot', 'autopilotDelta', 'autopilotRange', 'autopilotSet', 'background', 'backgroundSet', 'command', 'connectivity', 'copySchedules', 'deviceStart', 'deviceWait', 'estimate', 'featureRead', 'featureWrite',
     'history', 'homeAction', 'homes', 'identify', 'language', 'languageSet', 'live', 'localDiscover', 'localForget', 'localPair', 'localStart', 'localStatus', 'login', 'logout', 'onEvent', 'quota',
-    'reconcile', 'reconcileDone', 'schedule', 'setReserve', 'snapshot', 'startup', 'status', 'theme', 'themeSet']);
+    'reconcile', 'reconcileDone', 'schedule', 'setReserve', 'snapshot', 'startup', 'status', 'theme', 'themeSet', 'traffic', 'trafficDetail']);
   assert.equal(result.aboutButton, result.languageDefault === 'fr' ? 'À propos' : 'About');
   assert.ok(['en', 'fr'].includes(result.languageDefault));
   assert.equal(result.languageInvalid.ok, false);
   assert.equal(result.languageInvalid.error.code, 'INVALID_PARAMETER');
   assert.deepEqual(result.languageFrench, ['fr', 'À propos', 'Se connecter avec tado°', 'FR', 'fr']);
   assert.deepEqual(result.languageEnglish, ['en', 'About', 'Sign in with tado°', 'EN', 'en']);
+  const traffic = await win.webContents.executeJavaScript(`(async () => {
+    const listed = await window.tado.traffic();
+    document.getElementById('traffic-open').click();
+    const opened = document.getElementById('traffic').open;
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const base = { at: 0, target: 'x', incoming: false, status: null, error: null, ms: 5, content: false, quota: null };
+    drawTraffic([{ ...base, id: 1e6, channel: 'cloud', operation: 'GET', ok: null }]);
+    drawTraffic([{ ...base, id: 1e6 + 1, channel: 'homekit', operation: 'read', ok: true },
+      { ...base, id: 1e6, channel: 'cloud', operation: 'GET', ok: false, status: 503, error: 'HTTP_ERROR',
+        quota: { used: 1, estimated: false, others: 2, remaining: 84, limit: 100 } }]);
+    const rows = [...document.querySelectorAll('.traffic-row')].map(row => [row.dataset.channel, row.querySelector('.traffic-result').textContent, row.querySelector('.traffic-quota').textContent]);
+    document.getElementById('traffic').close();
+    return { listed: listed.ok && Array.isArray(listed.value), opened, rows };
+  })()`);
+  assert.deepEqual(traffic, { listed: true, opened: true, rows: [['homekit', 'OK · 5 ms', ''],
+    ['cloud', '503 · HTTP_ERROR · 5 ms', 'Quota: 1 · +2 elsewhere · 84 / 100 left']] });
+  const ranges = await win.webContents.executeJavaScript(`(async () => {
+    const denied = [await window.tado.autopilotRange(42, 7, 20), await window.tado.autopilotDelta(42, 7, 0.5)];
+    const original = { localMode, activeHome, rooms, lang };
+    const state = { settings: { ranges: { '42:7': { min: 19, max: 21 } }, deltas: { '42:7': 1 } }, rangeStates: { '42:7': 'heating' } };
+    const idle = { settings: { ranges: {}, deltas: { '42:7': 1 } }, rangeStates: {} };
+    try {
+      localMode = true;
+      activeHome = { id: 42, generation: 'CLASSIC' };
+      rooms = [{ id: 7, name: 'Salon', local: true, online: true, controllable: true, current: 20, humidity: 50, power: 'OFF', target: 21,
+        scale: { min: 5, max: 25, step: 0.1 } }];
+      const rows = ['fr', 'en'].map(language => {
+        setLanguage(language);
+        drawRooms();
+        drawRanges(state);
+        const row = document.querySelector('#ap-range-rooms .ap-range-row');
+        const input = row.querySelector('input');
+        const saved = input.value;
+        input.value = '2';
+        drawRanges(state);
+        return { summary: row.querySelector('[role="status"]').textContent, delta: saved, draft: input.value };
+      });
+      const card = document.querySelector('#rooms article.room');
+      const face = () => [card.querySelector('.hold input').checked, card.querySelector('.hold span').textContent, card.knob.value,
+        card.querySelector('.badge').textContent, card.classList.contains('off')];
+      const kept = face();
+      drawRanges(idle);
+      const free = [card.querySelector('.hold input').checked, card.knob.off, card.querySelector('.hold input').disabled, card.classList.contains('off')];
+      card.knob.value = 21.5;
+      const turned = card.querySelector('.hold span').textContent;
+      localMode = false;
+      activeHome = { id: 42, generation: 'LINE_X' };
+      rooms = [
+        { id: 7, name: 'Salon', type: 'HEATING', online: true, controllable: true, power: 'ON', target: 20, scale: { min: 5, max: 30, step: 0.1 } },
+        { id: 8, name: 'Climatiseur', type: 'AIR_CONDITIONING', online: true, controllable: false },
+      ];
+      drawRooms();
+      drawRanges(idle);
+      const cloudCard = document.querySelector('#rooms article.room');
+      const before = cloudCard.querySelector('.duration').hidden;
+      cloudCard.querySelector('.hold input').click();
+      const cloud = [document.getElementById('ap-ranges').hidden, document.getElementById('ap-range-cloud-hint').hidden,
+        [...document.querySelectorAll('#ap-range-rooms .ap-range-row')].map(row => row.dataset.room),
+        before, cloudCard.querySelector('.duration').hidden];
+      return { denied: denied.map(r => r.error?.code), rows, kept, free, turned, cloud };
+    } finally {
+      ({ localMode, activeHome, rooms } = original);
+      setLanguage(original.lang);
+      document.getElementById('rooms').replaceChildren();
+      drawRanges(null);
+    }
+  })()`);
+  assert.deepEqual(ranges, { denied: ['LOCAL_NOT_CONNECTED', 'NOT_CONNECTED'], rows: [
+    { summary: '19 à 21 °C · Demande de chauffe', delta: '1', draft: '2' },
+    { summary: '19 to 21 °C · Heat requested', delta: '1', draft: '2' },
+  ], kept: [true, 'Keep within ± 1 °C (19 to 21 °C)', 20, 'Kept', false], free: [false, true, true, true],
+  turned: 'Keep within ± 1 °C (20.5 to 22.5 °C)', cloud: [false, false, ['7'], false, true] });
   assert.equal(JSON.parse((await import('node:fs')).readFileSync((await import('node:path')).join(app.getPath('userData'), 'ui-language.json'), 'utf8')).language, 'en');
   assert.equal(result.about.value.name, 'Tado° Manager');
   assert.equal(result.about.value.credit, 'ansicode');

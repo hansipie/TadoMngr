@@ -64,6 +64,8 @@ const SCHEDULE_KEEP_MS = 5 * 60000;
 
 const HISTORY_DAYS = 366;
 const pad = n => String(n).padStart(2, '0');
+// The home's presence as a classic zone applies it; null when unknown.
+const awayOf = state => (state?.tadoMode === 'AWAY' ? true : state?.tadoMode === 'HOME' ? false : null);
 export const localDate = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 
 // Accepts only a real calendar day, not in the future, within the local history window.
@@ -185,7 +187,8 @@ export class TadoClient {
     }
     if (action === 'homes') return { requests: 1, atLeast: true };
     const rooms = this.#rooms.get(`${homeId}:${generation}`);
-    if (action === 'snapshot') {
+    if (action === 'rangeSnapshot' && rooms) return { requests: 1, atLeast: false };
+    if (action === 'snapshot' || action === 'rangeSnapshot') {
       if (generation === 'LINE_X') return { requests: 1, atLeast: false };
       if (!rooms) return { requests: 2, atLeast: true };
       const missing = rooms.filter(r => CAPABLE.includes(r.type) && !this.#capabilities.has(`${homeId}:${r.id}`)).length;
@@ -216,14 +219,14 @@ export class TadoClient {
     return `/homes/${homeId}`;
   }
 
-  async #request(base, path, { method = 'GET', body } = {}) {
+  async #request(base, path, { method = 'GET', body, stillNeeded = () => true } = {}) {
     const token = await this.auth.access();
-    const send = access => this.transport.send(`${base}${path}`, {
+    const send = access => stillNeeded() ? this.transport.send(`${base}${path}`, {
       method,
       headers: { Accept: 'application/json', Authorization: `Bearer ${access}`,
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
+    }) : null;
     try { return await send(token); }
     catch (error) {
       // A GET is replayable once after refresh. Never silently replay an actuator command.
@@ -252,12 +255,12 @@ export class TadoClient {
     return homes;
   }
 
-  async snapshot(homeId, generation) {
+  async snapshot(homeId, generation, stillNeeded) {
     if (!['CLASSIC', 'LINE_X'].includes(generation)) throw new ProtocolError('INVALID_GENERATION');
     const home = await this.#home(homeId, generation);
     let rooms;
     if (generation === 'LINE_X') {
-      const raw = array(await this.#request(API.lineX, `${home}/rooms`));
+      const raw = array(await this.#request(API.lineX, `${home}/rooms`, { stillNeeded }));
       rooms = raw.map(room => ({
         id: id(room.id), name: room.name, type: 'HEATING',
         online: room.connection?.state === 'CONNECTED',
@@ -274,8 +277,8 @@ export class TadoClient {
         controls: controls('HEATING', { type: 'HEATING', temperatures: { celsius: { min: 5, max: 30, step: 0.1 } } }),
       }));
     } else {
-      const zones = array(await this.#request(API.classic, `${home}/zones`));
-      const states = await this.#request(API.classic, `${home}/zoneStates`);
+      const zones = array(await this.#request(API.classic, `${home}/zones`, { stillNeeded }));
+      const states = await this.#request(API.classic, `${home}/zoneStates`, { stillNeeded });
       if (!states?.zoneStates || typeof states.zoneStates !== 'object') throw new ProtocolError('INVALID_RESPONSE');
       rooms = [];
       // Room map for the local (HomeKit) mode: which device serials belong to which zone, leader first.
@@ -294,7 +297,7 @@ export class TadoClient {
         if (CAPABLE.includes(zone.type)) {
           caps = this.#capabilities.get(capsKey)?.type === zone.type ? this.#capabilities.get(capsKey).caps : undefined;
           if (caps === undefined) {
-            caps = await this.#request(API.classic, `${home}/zones/${zone.id}/capabilities`);
+            caps = await this.#request(API.classic, `${home}/zones/${zone.id}/capabilities`, { stillNeeded });
             this.#capabilities.set(capsKey, { type: zone.type, caps });
           }
         }
@@ -313,7 +316,7 @@ export class TadoClient {
           // The devices of the zone, from the zone list already read.
           devices: (Array.isArray(zone.devices) ? zone.devices : []).map(deviceOf).filter(Boolean),
           // The home's presence as the zone applies it (HOME / AWAY): free with the reading, unlike /state.
-          away: state?.tadoMode === 'AWAY' ? true : state?.tadoMode === 'HOME' ? false : null,
+          away: awayOf(state),
           acMode: state?.setting?.mode, fanLevel: state?.setting?.fanLevel,
           verticalSwing: state?.setting?.verticalSwing, horizontalSwing: state?.setting?.horizontalSwing,
           light: state?.setting?.light });
@@ -325,6 +328,43 @@ export class TadoClient {
     }
     this.#rooms.set(`${homeId}:${generation}`, rooms);
     return rooms;
+  }
+
+  // The regular snapshot supplies topology and capabilities. A cloud range pass only needs live heating state.
+  async rangeSnapshot(homeId, generation, stillNeeded) {
+    const key = `${homeId}:${generation}`;
+    const cached = this.#rooms.get(key);
+    if (generation !== 'CLASSIC' || !cached) return this.snapshot(homeId, generation, stillNeeded);
+    const home = await this.#home(homeId, generation);
+    const states = await this.#request(API.classic, `${home}/zoneStates`, { stillNeeded });
+    if (!states?.zoneStates || typeof states.zoneStates !== 'object') throw new ProtocolError('INVALID_RESPONSE');
+    const rooms = cached.map(room => {
+      if (room.type !== 'HEATING') return room;
+      const state = states.zoneStates[room.id];
+      const online = state?.link?.state === 'ONLINE';
+      return { ...room, online, controllable: online && room.controls.supported,
+        current: reading(state?.sensorDataPoints?.insideTemperature),
+        target: reading(state?.setting?.temperature), power: state?.setting?.power,
+        away: awayOf(state), manual: !!state?.overlay, until: instant(state?.overlay?.termination?.projectedExpiry ?? state?.overlay?.termination?.expiry) };
+    });
+    this.#rooms.set(key, rooms);
+    return rooms;
+  }
+
+  // Presence of a home whose rooms do not report it (tado° X): one request. null when tado° does not give it.
+  async away(homeId) {
+    const home = await this.#home(homeId);
+    try {
+      const state = await this.#request(API.classic, `${home}/state`);
+      return state?.presence === 'AWAY' ? true : state?.presence === 'HOME' ? false : null;
+    } catch (error) {
+      if ([403, 404].includes(error.status)) return null;
+      throw error;
+    }
+  }
+
+  cachedRoom(home, generation, room) {
+    return this.#rooms.get(`${home}:${generation}`)?.find(item => item.id === room);
   }
 
   // Names for the confirmations: the home and the room as tado° calls them, their number when they are not known.
@@ -469,22 +509,22 @@ export class TadoClient {
     return result;
   }
 
-  async command(homeId, generation, roomId, command) {
+  async command(homeId, generation, roomId, command, stillNeeded) {
     const home = await this.#home(homeId, generation);
     id(roomId, true);
-    const room = this.#rooms.get(`${homeId}:${generation}`)?.find(r => r.id === roomId);
+    const room = this.cachedRoom(homeId, generation, roomId);
     if (!room?.controllable) throw new ProtocolError('ROOM_NOT_CONTROLLABLE');
     const base = generation === 'LINE_X' ? API.lineX : API.classic;
     const path = `${home}/${generation === 'LINE_X' ? 'rooms' : 'zones'}/${roomId}`;
     if (command?.action === 'resume') {
       return this.#request(base, path + (generation === 'LINE_X' ? '/resumeSchedule' : '/overlay'),
-        generation === 'LINE_X' ? { method: 'POST', body: {} } : { method: 'DELETE' });
+        generation === 'LINE_X' ? { method: 'POST', body: {}, stillNeeded } : { method: 'DELETE', stillNeeded });
     }
     if (command?.action !== 'set') throw new ProtocolError('INVALID_COMMAND');
     const setting = climateSetting(room, command);
     const body = generation === 'LINE_X' ? heatingPayload(generation, command)
       : { setting, termination: termination(command.mode, command.seconds) };
     return this.#request(base, path + (generation === 'LINE_X' ? '/manualControl' : '/overlay'),
-      { method: generation === 'LINE_X' ? 'POST' : 'PUT', body });
+      { method: generation === 'LINE_X' ? 'POST' : 'PUT', body, stillNeeded });
   }
 }

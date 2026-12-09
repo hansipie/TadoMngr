@@ -138,6 +138,9 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: v
 .knob.off .knob-number { font-size: 22px; letter-spacing: 1px; color: var(--knob-off); }
 @media (prefers-reduced-motion: reduce) { .knob-fill, .knob-pointer circle { transition: none; } }
 /* Duration slider under the knob: 0 → 12 h, then "sans limite"; the "prochain créneau" marker attracts the thumb. */
+.room .hold { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; }
+.room .hold input { flex: none; width: auto; margin: 0; }
+.room .hold[hidden] { display: none; }
 .room .duration { display: grid; gap: 4px; margin: 6px 0 2px; }
 .span-slider { --value: 0; position: relative; padding: 0 9px; touch-action: none; cursor: pointer; border-radius: 10px; outline: none; }
 .span-slider:focus-visible { outline: 3px solid #eead37; outline-offset: 3px; }
@@ -303,6 +306,11 @@ footer { margin-top: 35px; line-height: 1.8; font-size: 12px; }
 #autopilot label { display: flex; gap: 8px; align-items: center; }
 #autopilot input[type="checkbox"] { width: auto; flex: none; margin: 0; }
 #autopilot input[type="number"] { padding: 4px 8px; }
+#ap-range-rooms { display: grid; gap: 12px; }
+.ap-range-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; border-top: 1px solid var(--divider); padding-top: 9px; }
+.ap-range-row label { display: flex; align-items: center; gap: 6px; }
+.ap-range-row label strong { min-width: 9em; }
+#autopilot .ap-range-row input { width: 5.2em; }
 #autopilot label:has(input:disabled) { color: var(--disabled-ink); }
 #autopilot input[type="number"] { width: 5em; }
 #autopilot .hint { margin: 0; color: var(--muted-2); font-size: 13px; }
@@ -439,3 +447,28 @@ body.wide .statusbar { padding-left: 5%; padding-right: max(184px, 5%); }
 .sched-now { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--sched-today); }
 #schedule-note { margin: 14px 0 0; }
 #schedule form { margin-top: 14px; text-align: right; }
+
+/* Communications window: one line per exchange, its content unfolds. */
+#traffic { border: 1px solid var(--border); border-radius: 14px; padding: 22px 26px; width: min(960px, 94vw); max-height: 88vh;
+  color: var(--fg); background: var(--surface); }
+#traffic[open] { display: flex; flex-direction: column; }
+#traffic::backdrop { background: var(--backdrop); }
+#traffic h2 { margin: 0 0 2px; font-size: 19px; }
+#traffic form { margin-top: 14px; text-align: right; }
+.traffic-bar { display: flex; align-items: center; gap: 14px; margin: 12px 0; }
+.traffic-bar label { display: flex; align-items: center; gap: 8px; }
+#traffic-list { flex: 1; overflow-anchor: none; height: 60vh; min-height: 0; overflow: auto; border: 1px solid var(--divider); border-radius: 10px; font-size: 13px; }
+#traffic-list[data-filter="homekit"] [data-channel="cloud"], #traffic-list[data-filter="cloud"] [data-channel="homekit"] { display: none; }
+.traffic-row { border-bottom: 1px solid var(--divider); padding: 6px 10px; }
+.traffic-row summary { display: grid; grid-template-columns: 8.5em 5.5em minmax(0, 1fr) auto minmax(7em, auto); align-items: baseline; gap: 10px; cursor: pointer; }
+.traffic-row time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.traffic-row .pill { justify-self: start; }
+.traffic-what { display: flex; flex-wrap: wrap; gap: 2px 8px; overflow-wrap: anywhere; }
+.traffic-what > span { color: var(--muted); min-width: 0; }
+.traffic-quota { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.traffic-quota.used { color: var(--accent-ink); font-weight: 600; }
+.traffic-result { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.traffic-row[data-state="failed"] .traffic-result { color: var(--warn-ink); font-weight: 600; }
+.traffic-part { margin: 8px 0 2px; font-weight: 600; }
+.traffic-row pre { margin: 0; padding: 8px 10px; max-height: 260px; overflow: auto; border-radius: 8px; background: var(--neutral-bg-2); font-size: 12px; }
+#traffic-open { justify-self: start; }

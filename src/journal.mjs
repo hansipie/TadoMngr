@@ -4,7 +4,7 @@ import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
    It is what the reconciliation will show when internet comes back. One JSON object per line;
    no credential and no address, only home, room, reason and setting. Trimmed to its last entries. */
 
-const REASONS = new Set(['programme', 'absence', 'fenetre', 'hors-gel', 'manuel']);
+const REASONS = new Set(['programme', 'absence', 'fenetre', 'hors-gel', 'seuils', 'manuel']);
 const MAX_LINES = 5000;
 
 export class Journal {

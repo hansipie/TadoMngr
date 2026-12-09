@@ -15,6 +15,7 @@ export const HAP = Object.freeze({
 });
 // HomeKit TargetHeatingCoolingState values.
 export const STATE = Object.freeze({ OFF: 0, HEAT: 1, COOL: 2, AUTO: 3 });
+const NAMES = Object.fromEntries(Object.entries(HAP).map(([name, type]) => [type, name]));
 const BASE = /^0*([0-9A-F]{1,8})-0000-1000-8000-0026BB765291$/i;
 export function shortType(type) {
   if (typeof type !== 'string') return null;
@@ -87,6 +88,7 @@ export function parseAccessories(raw) {
   return result;
 }
 
+const TIMED_OUT = 'HomeKit exchange timed out';
 let library = null;
 function hapController() {
   // Only the IP transport is used; the optional Bluetooth module is never loaded on this path.
@@ -98,14 +100,36 @@ function hapController() {
    `values`), 'lost' (the bridge dropped the event connection: subscribe again). */
 export class HomeKitLink extends EventEmitter {
   #client = null;
+  #bridge = null;
   #accessories = [];
   #discovered = new Map();
   // "aid.iid" → [aid, short type] for the characteristics Tado° Manager uses, and their last known values.
   #index = new Map();
   #values = new Map();
-  constructor({ lib = null, discoveryMs = 6000, exchangeMs = 12000 } = {}) {
+  constructor({ lib = null, discoveryMs = 6000, exchangeMs = 12000, traffic = null } = {}) {
     super();
-    this.lib = lib; this.discoveryMs = discoveryMs; this.exchangeMs = exchangeMs;
+    this.lib = lib; this.discoveryMs = discoveryMs; this.exchangeMs = exchangeMs; this.traffic = traffic;
+  }
+
+  // An exchange with its deadline, recorded for the Communications window.
+  async #exchange(client, operation, bridge, exchange, { sent = null, received = () => null, refused = () => false } = {}) {
+    const end = this.traffic?.start('homekit', operation, { target: `${bridge.address}:${bridge.port}`, sent });
+    try {
+      const result = await this.#within(client, exchange);
+      const no = refused(result);
+      end?.({ ok: !no, error: no ? 'REFUSED' : null, received: received(result) });
+      return result;
+    } catch (error) { end?.({ ok: false, error: error?.message === TIMED_OUT ? 'TIMEOUT' : 'FAILED' }); throw error; }
+  }
+  // Characteristics as { thermostat: { name: value } }; only those Tado° Manager uses.
+  #named(list) {
+    const result = {};
+    for (const c of Array.isArray(list) ? list : []) {
+      const [aid, type] = this.#index.get(`${Number(c?.aid)}.${Number(c?.iid)}`) ?? [];
+      const accessory = this.#accessories.find(a => a.aid === aid);
+      if (accessory) (result[accessory.name || accessory.serial] ??= {})[NAMES[type]] = c.status ? { status: c.status } : c.value ?? null;
+    }
+    return result;
   }
 
   /* The bridge can drop a connection without closing it: hap-controller then waits for an answer forever, and
@@ -124,7 +148,7 @@ export class HomeKitLink extends EventEmitter {
     } finally { clearTimeout(timer); }
     await client.close().catch(() => {});
     if (this.#client === client) this.emit('lost');
-    throw new Error('HomeKit exchange timed out');
+    throw new Error(TIMED_OUT);
   }
   get #hap() { return this.lib ?? hapController(); }
   get connected() { return !!this.#client; }
@@ -137,6 +161,7 @@ export class HomeKitLink extends EventEmitter {
   async discover(ms = this.discoveryMs) {
     const discovery = new this.#hap.IPDiscovery();
     const found = new Map();
+    const end = this.traffic?.start('homekit', 'discover', { target: '_hap._tcp' });
     discovery.on('serviceUp', service => {
       if (!DEVICE_ID.test(service?.id ?? '')) return;
       const address = [service.address, ...(service.allAddresses ?? [])].find(localAddress);
@@ -148,6 +173,7 @@ export class HomeKitLink extends EventEmitter {
     discovery.start();
     try { await new Promise(resolve => setTimeout(resolve, ms)); }
     finally { discovery.stop(); }
+    end?.({ ok: true, received: [...found.values()].map(({ name, model, address }) => ({ name, model, address })) });
     this.#discovered = found;
     // tado° bridges first; other HomeKit accessories stay listed so a renamed bridge can still be chosen.
     return [...found.values()].sort((a, b) => Number(/tado/i.test(b.name + b.model)) - Number(/tado/i.test(a.name + a.model)));
@@ -164,7 +190,7 @@ export class HomeKitLink extends EventEmitter {
     if (!localAddress(address)) throw new ProtocolError('INVALID_ADDRESS');
     const client = new this.#hap.HttpClient(id ?? 'UNKNOWN', address, port(p));
     try {
-      await this.#within(client, client.pairSetup(code));
+      await this.#exchange(client, 'pair', { address, port: p }, client.pairSetup(code));
       const pairingData = client.getLongTermData();
       if (!pairingData?.AccessoryPairingID) throw new ProtocolError('LOCAL_PAIRING_FAILED');
       // hap-controller keeps the accessory pairing id hex-encoded (the ASCII form is XX:XX:XX:XX:XX:XX).
@@ -186,7 +212,8 @@ export class HomeKitLink extends EventEmitter {
       { usePersistentConnections: true });
     let accessories;
     try {
-      accessories = parseAccessories(await this.#within(client, client.getAccessories()));
+      accessories = parseAccessories(await this.#exchange(client, 'accessories', bridge, client.getAccessories(),
+        { received: raw => ({ accessories: Array.isArray(raw?.accessories) ? raw.accessories.length : 0 }) }));
     } catch (error) {
       await client.close().catch(() => {});
       throw error instanceof ProtocolError ? error : new ProtocolError('LOCAL_UNREACHABLE');
@@ -201,6 +228,7 @@ export class HomeKitLink extends EventEmitter {
     client.on('event', event => { if (this.#client === client) this.#pushed(event); });
     client.on('event-disconnect', () => { if (this.#client === client) this.emit('lost'); });
     this.#client = client;
+    this.#bridge = bridge;
     this.emit('connected');
     return this.#accessories;
   }
@@ -216,7 +244,8 @@ export class HomeKitLink extends EventEmitter {
     if (!keys.length) return values;
     const client = this.#client;
     let raw;
-    try { raw = await this.#within(client, client.getCharacteristics(keys)); }
+    try { raw = await this.#exchange(client, 'read', this.#bridge, client.getCharacteristics(keys),
+      { received: answer => this.#named(answer?.characteristics) }); }
     catch { throw new ProtocolError('LOCAL_UNREACHABLE'); }
     for (const c of Array.isArray(raw?.characteristics) ? raw.characteristics : []) {
       const target = this.#index.get(`${Number(c?.aid)}.${Number(c?.iid)}`);
@@ -237,7 +266,8 @@ export class HomeKitLink extends EventEmitter {
     }
     if (!keys.length) return false;
     const client = this.#client;
-    try { await this.#within(client, client.subscribeCharacteristics(keys)); }
+    try { await this.#exchange(client, 'subscribe', this.#bridge, client.subscribeCharacteristics(keys),
+      { sent: { characteristics: keys.length } }); }
     catch { throw new ProtocolError('LOCAL_EVENTS_FAILED'); }
     return true;
   }
@@ -251,6 +281,8 @@ export class HomeKitLink extends EventEmitter {
       const entry = this.#values.get(target[0]);
       if (entry) { entry[target[1]] = c.value; changed = true; }
     }
+    this.traffic?.start('homekit', 'event', { target: `${this.#bridge.address}:${this.#bridge.port}`, incoming: true })(
+      { ok: true, received: this.#named(event?.characteristics) });
     if (changed) this.emit('change');
   }
 
@@ -267,10 +299,13 @@ export class HomeKitLink extends EventEmitter {
     }
     let result;
     const client = this.#client;
-    try { result = await this.#within(client, client.setCharacteristics(payload)); }
-    catch { throw new ProtocolError('LOCAL_WRITE_FAILED'); }
-    const refused = (Array.isArray(result?.characteristics) ? result.characteristics : []).some(c => c?.status && c.status !== 0);
-    if (refused) throw new ProtocolError('LOCAL_WRITE_FAILED');
+    const refused = answer => (Array.isArray(answer?.characteristics) ? answer.characteristics : []).some(c => c?.status && c.status !== 0);
+    try {
+      result = await this.#exchange(client, 'write', this.#bridge, client.setCharacteristics(payload), { refused,
+        sent: { [accessory.name || accessory.serial]: Object.fromEntries(changes.map(([type, value]) => [NAMES[type], value])) },
+        received: answer => (answer?.characteristics ? this.#named(answer.characteristics) : null) });
+    } catch { throw new ProtocolError('LOCAL_WRITE_FAILED'); }
+    if (refused(result)) throw new ProtocolError('LOCAL_WRITE_FAILED');
   }
 
   // Removes Tado° Manager's own pairing from the bridge, which frees it for another controller.
@@ -278,7 +313,7 @@ export class HomeKitLink extends EventEmitter {
     const client = this.#client ?? new this.#hap.HttpClient(record.bridge.id, record.bridge.address,
       port(record.bridge.port), record.pairingData);
     const open = !!this.#client;
-    try { await this.#within(client, client.removePairing(record.pairingData.iOSDevicePairingID)); }
+    try { await this.#exchange(client, 'unpair', record.bridge, client.removePairing(record.pairingData.iOSDevicePairingID)); }
     catch { throw new ProtocolError('LOCAL_UNREACHABLE'); }
     finally {
       await client.close().catch(() => {}); this.#client = null; this.#accessories = []; this.#values = new Map();

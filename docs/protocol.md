@@ -169,7 +169,7 @@ Source: `classic`, `api-base` and `celsius` excerpts.
 | Method | Path relative to `https://my.tado.com/api/v2` | Role |
 | --- | --- | --- |
 | GET | `/homes/{homeId}` | Home details |
-| GET | `/homes/{homeId}/state` | Presence / home state, observed but not exposed in Tado° Manager |
+| GET | `/homes/{homeId}/state` | Presence / home state, read for tado° X temperature ranges only |
 | GET | `/homes/{homeId}/zones` | Rooms and types |
 | GET | `/homes/{homeId}/zoneStates` | Grouped states, `zoneStates` object keyed by ID |
 | GET | `/homes/{homeId}/zones/{zoneId}/state` | Individual state, observed but not used |

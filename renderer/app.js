@@ -107,7 +107,8 @@ async function refresh() {
   await pullLive();
   await updateCopy();
   // The relay setting needs the home (CLASSIC) and the pairing: decided once the home is known.
-  if (!localMode) { await loadAutopilot(); await loadReconcile(); }
+  await loadAutopilot();
+  if (!localMode) await loadReconcile();
 }
 
 /* Real time from the bridge (HomeKit), in both modes, without quota. The main process only says that values
@@ -187,10 +188,7 @@ function applyLive({ source, updatedAt, rooms: values }) {
     if (!card) continue;
     showState(card, room);
     // Never under a form being filled in: an open card keeps what the user set.
-    if (card.knob && !card.classList.contains('flipped')) {
-      if (room.power === 'OFF') card.knob.value = 'OFF';
-      else if (Number.isFinite(room.target)) card.knob.value = room.target;
-    }
+    if (card.knob && !card.classList.contains('flipped')) followSetpoint(card.knob, room);
     if (before !== room.current) {
       card.classList.add('live-flash');
       setTimeout(() => card.classList.remove('live-flash'), 1500);
@@ -256,7 +254,19 @@ async function loadHomes() {
 }
 const showGeneration = () => { $('generation').textContent = !activeHome ? '' : activeHome.generation === 'LINE_X' ? 'tado° X' : t('status.classic'); };
 const HOMEKIT_MODES = ['HEAT', 'AUTO', 'OFF', 'COOL'];
-const badgeText = room => (!room.online ? t('room.offline') : room.local ? (HOMEKIT_MODES.includes(room.homekitMode) ? t('homekit.' + room.homekitMode) : 'HomeKit')
+/* Temperature kept by Tado° Manager: the last state of the pilot in charge (cloud or local), from loadAutopilot.
+   A range is centred on the temperature chosen on the card; its delta comes from the settings. */
+let pilotState = null;
+const DEFAULT_DELTA = 0.5;
+const deltaOf = room => pilotState?.settings.deltas?.[`${activeHome?.id}:${room.id}`] ?? DEFAULT_DELTA;
+function heldRange(room) {
+  const key = `${activeHome?.id}:${room.id}`, range = pilotState?.settings.ranges?.[key];
+  if (!range || (!localMode && range.generation !== activeHome.generation)) return null;
+  return { ...range, celsius: Number(((range.min + range.max) / 2).toFixed(2)), phase: pilotState.rangeStates?.[key] ?? 'waiting' };
+}
+// Held, and neither suspended (away) nor overridden by a home action.
+const holding = room => { const range = heldRange(room); return range && !['away', 'manual'].includes(range.phase) ? range : null; };
+const badgeText = room => (!room.online ? t('room.offline') : holding(room) ? t('room.held') : room.local ? (HOMEKIT_MODES.includes(room.homekitMode) ? t('homekit.' + room.homekitMode) : 'HomeKit')
   : room.manual ? manualText(room) : room.away ? t('room.away') : t('room.schedule'));
 // A manual command, with its end when tado° gives it; a setpoint at the room's maximum is a boost.
 function manualText(room) {
@@ -265,7 +275,7 @@ function manualText(room) {
   return (boost ? t('room.boost') : room.power === 'OFF' ? t('room.off') : t('room.manual')) + until;
 }
 const detailsText = room => t('room.details', { humidity: numeric(room.humidity),
-  target: room.power === 'OFF' ? 'OFF' : numeric(room.target) + ' °C' }) + (room.heating ? t('room.heatingNow') : '');
+  target: holding(room) ? `${numeric(holding(room).celsius)} °C ± ${numeric(deltaOf(room))}` : room.power === 'OFF' ? 'OFF' : numeric(room.target) + ' °C' }) + (room.heating ? t('room.heatingNow') : '');
 /* Heating intensity in three states. In the cloud, from the power tado° asks of the room's valves; over HomeKit,
    which gives no power, only whether the room heats. 0: no heating, 1: moderate (up to 50 %), 2: strong (above 50 %).
    null: unknown, no icon. */
@@ -313,7 +323,8 @@ function toneOf(celsius) {
 }
 // A room switched off is greyed: no temperature colour, whatever it reads.
 function paintCard(card, room) {
-  const off = room.power === 'OFF';
+  // A held room whose heating is paused is not switched off.
+  const off = room.power === 'OFF' && !holding(room);
   card.classList.toggle('off', off);
   const tone = off ? null : toneOf(room.current);
   // Only the tone is set here: the tint, border and ink are mixed from it in the style sheet, per theme.
@@ -321,6 +332,13 @@ function paintCard(card, room) {
   card.classList.toggle('toned', !!tone);
 }
 
+// The knob of a closed card: the temperature kept, or the room's setpoint when it is known.
+function followSetpoint(knob, room) {
+  const held = heldRange(room);
+  if (held) knob.value = held.celsius;
+  else if (room.power === 'OFF') knob.value = 'OFF';
+  else if (Number.isFinite(room.target)) knob.value = room.target;
+}
 // The front's state fields, updated in place (live values, acknowledged command).
 function showState(card, room) {
   card.querySelector('.temperature').textContent = numeric(room.current) + ' °C';
@@ -370,7 +388,7 @@ function arcPath(r, from, to) {
   const [x0, y0] = dialPoint(from, r), [x1, y1] = dialPoint(to, r);
   return `M ${x0} ${y0} A ${r} ${r} 0 ${to - from > 180 ? 1 : 0} 1 ${x1} ${y1}`;
 }
-function createKnob({ min, max, step, value, label, onEnter }) {
+function createKnob({ min, max, step, value, label, onEnter, onChange }) {
   const decimals = Math.max(0, (String(step).split('.')[1] ?? '').length);
   const clamp = v => Math.min(max, Math.max(min, v));
   const snap = (v, by) => clamp(Number((Math.round((v - min) / by) * by + min).toFixed(decimals)));
@@ -415,7 +433,7 @@ function createKnob({ min, max, step, value, label, onEnter }) {
     knob.setAttribute('aria-valuenow', String(current));
     knob.setAttribute('aria-valuetext', off ? t('room.off') : numeric(current) + ' °C');
   };
-  const set = v => { off = v === 'OFF'; if (!off) current = clamp(v); show(); };
+  const set = v => { off = v === 'OFF'; if (!off) current = clamp(v); show(); onChange?.(); };
   // One move down from the minimum is OFF; one move up from OFF is the minimum.
   const shift = (by, notch) => {
     if (off) { if (by > 0) set(min); return; }
@@ -627,9 +645,9 @@ function drawRooms() {
     back.noValidate = true;
     back.inert = true;
     // The room object follows the live values: the form always starts from the current setpoint.
-    const current = () => (room.power === 'OFF' ? 'OFF' : Number.isFinite(room.target) ? room.target : room.scale.min);
+    const current = () => (heldRange(room) ? heldRange(room).celsius : room.power === 'OFF' ? 'OFF' : Number.isFinite(room.target) ? room.target : room.scale.min);
     const knob = createKnob({ ...room.scale, value: current(), label: t('room.setpointOf', { name: room.name || t('room.this') }),
-      onEnter: () => back.requestSubmit() });
+      onEnter: () => back.requestSubmit(), onChange: () => showHold() });
     card.knob = knob;
     const label = node('div', undefined, 'setpoint');
     label.append(node('span', t('room.setpoint'), 'setpoint-title'), knob.element);
@@ -638,7 +656,27 @@ function drawRooms() {
     const duration = node('div', undefined, 'duration');
     duration.append(node('span', t('room.duration'), 'setpoint-title'), span.element);
     // Locally, the bridge applies the room's own tado° duration setting: no choice to offer.
-    duration.hidden = !!room.local;
+    // Keeping the temperature: with the box ticked, Apply starts (or moves) the range around the knob's temperature.
+    const hold = node('label', undefined, 'hold');
+    const keep = node('input'), keepText = node('span');
+    keep.type = 'checkbox';
+    hold.append(keep, keepText);
+    hold.hidden = !room.local && room.type !== 'HEATING';
+    const keeping = () => !hold.hidden && keep.checked && !knob.off;
+    function showHold() {
+      const delta = deltaOf(room);
+      keepText.textContent = t('room.keep', { delta: numeric(delta) })
+        + (knob.off ? '' : t('room.keepRange', { min: numeric(knob.value - delta), max: numeric(knob.value + delta) }));
+      keep.dataset.blocked = String(knob.off);
+      keep.disabled = busy || knob.off;
+      // A kept temperature has no end: it lasts until another choice on the card.
+      duration.hidden = !!room.local || keeping();
+    }
+    keep.addEventListener('change', showHold);
+    card.resetHold = () => { keep.checked = !!heldRange(room); knob.value = current(); };
+    card.showHold = showHold;
+    keep.checked = !!heldRange(room);
+    showHold();
     const buttons = node('div', undefined, 'buttons');
     // Switching off is the knob's OFF notch, validated with Apply: no separate button.
     const actions = [[t('room.apply'), 'set', null]];
@@ -646,6 +684,16 @@ function drawRooms() {
     else if (room.resume) actions.push([room.program ? t('room.resume') : t('room.automatic'), 'resume', null]);
     // Validating: the command is sent, and only once it is acknowledged does the card turn back.
     const send = (action, power) => run(async () => {
+      if (action === 'set' && keeping()) {
+        const result = await call('autopilotRange', activeHome.id, room.id, knob.value, activeHome.generation);
+        if (result.cancelled) { say(t('room.cancelled')); return; }
+        say(t('room.keepOn', { room: roomName(room) }));
+        if (result.setting) acknowledged(room, 'set', result.setting.power, result.setting.celsius);
+        flipCard(card, false);
+        await loadAutopilot();
+        return;
+      }
+      const held = !!heldRange(room);
       if (action === 'set') power = knob.off ? 'OFF' : 'ON';
       const result = await call('command', activeHome.id, activeHome.generation, room.id,
         { action, power, temperature: knob.value, mode: span.value.mode, seconds: span.value.seconds });
@@ -655,6 +703,7 @@ function drawRooms() {
       // the card shows what the acknowledged command changed.
       if (acknowledged(room, action, power, knob.value)) showState(card, room);
       flipCard(card, false);
+      if (held) await loadAutopilot();
     });
     for (const [title, action, power] of actions) {
       const button = node('button', title, action === 'set' ? 'primary' : undefined);
@@ -678,13 +727,13 @@ function drawRooms() {
     }
     back.addEventListener('submit', event => { event.preventDefault(); send('set'); });
     // Cancelling: nothing is sent, the form gets back the room's values.
-    const cancel = () => { knob.value = current(); span.reset(); flipCard(card, false); };
+    const cancel = () => { card.resetHold(); span.reset(); flipCard(card, false); };
     const close = node('button', t('common.cancel'), 'cancel');
     close.type = 'button';
     close.dataset.free = 'true';
     close.addEventListener('click', cancel);
     back.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); cancel(); } });
-    back.append(node('h2', roomName(room)), label, duration, buttons, close);
+    back.append(node('h2', roomName(room)), label, hold, duration, buttons, close);
     inner.append(back);
 
     const open = () => {
@@ -930,10 +979,7 @@ function homeAction(kind) {
       const card = $('rooms').querySelector(`article[data-room="${room.id}"]`);
       if (!card) continue;
       showState(card, room);
-      if (card.knob && !card.classList.contains('flipped')) {
-        if (room.power === 'OFF') card.knob.value = 'OFF';
-        else if (Number.isFinite(room.target)) card.knob.value = room.target;
-      }
+      if (card.knob && !card.classList.contains('flipped')) followSetpoint(card.knob, room);
     }
     $('rooms').querySelector('.home-actions')?.replaceWith(homeBar());
     say(t('home.reading'));
@@ -944,6 +990,83 @@ function homeAction(kind) {
     say(t('home.done', { time: clockTime(Date.now()) }));
   });
 }
+/* Communications window: every exchange with the bridge and with tado°, most recent first, refreshed while it is open.
+   The main process holds them; a row's content is asked for when it is opened. Reading the list costs no request. */
+const TRAFFIC_MS = 2000;
+let trafficTimer = null;
+const TRAFFIC_OPERATIONS = ['accessories', 'discover', 'event', 'pair', 'read', 'subscribe', 'TLS', 'unpair', 'write'];
+const trafficTime = at => new Date(at).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+function trafficRow(entry) {
+  const row = node('details', undefined, 'traffic-row');
+  row.dataset.id = String(entry.id);
+  row.dataset.channel = entry.channel;
+  const line = node('summary');
+  const time = node('time', trafficTime(entry.at));
+  time.dateTime = new Date(entry.at).toISOString();
+  const channel = node('span', entry.channel === 'homekit' ? 'HomeKit' : 'Cloud', 'pill');
+  channel.dataset.tone = entry.channel === 'homekit' ? 'local' : 'cloud';
+  const what = node('span', undefined, 'traffic-what');
+  what.append(node('strong', (entry.incoming ? '← ' : '→ ')
+    + (TRAFFIC_OPERATIONS.includes(entry.operation) ? t('traffic.op.' + entry.operation) : entry.operation)), node('span', entry.target));
+  line.append(time, channel, what, node('span', '', 'traffic-quota'), node('span', '', 'traffic-result'));
+  row.append(line);
+  row.addEventListener('toggle', () => { if (row.open) void showTrafficDetail(row); });
+  return row;
+}
+// What a cloud exchange used of the daily quota; "≈" when tado° did not let it be measured.
+function trafficQuota({ used, estimated, others, remaining, limit }) {
+  return [t('traffic.quota', { used: (estimated ? '≈ ' : '') + used }), others ? t('traffic.others', { n: others }) : null,
+    remaining === null ? null : t('traffic.left', { left: remaining + (limit ? ' / ' + limit : '') })].filter(Boolean).join(' · ');
+}
+async function showTrafficDetail(row) {
+  let detail = null;
+  try { detail = await call('trafficDetail', Number(row.dataset.id)); } catch { /* cleared meanwhile */ }
+  const parts = [['traffic.sent', detail?.sent], ['traffic.received', detail?.received]].filter(([, text]) => text)
+    .flatMap(([key, text]) => [node('p', t(key), 'traffic-part'), node('pre', text)]);
+  row.replaceChildren(row.querySelector('summary'), ...(parts.length ? parts : [node('p', t('traffic.empty'), 'hint')]));
+}
+function drawTraffic(entries) {
+  const list = $('traffic-list'), filter = $('traffic-filter').value;
+  const known = new Map([...list.querySelectorAll('.traffic-row')].map(row => [Number(row.dataset.id), row]));
+  // Reading further down: the new rows on top must not move what is being read.
+  const top = list.scrollTop, height = list.scrollHeight;
+  let newer = null;
+  for (const entry of entries) {
+    const row = known.get(entry.id) ?? trafficRow(entry);
+    known.delete(entry.id);
+    const state = entry.ok === null ? 'pending' : entry.ok ? 'ok' : 'failed';
+    if (row.dataset.state !== state) {
+      row.dataset.state = state;
+      row.querySelector('.traffic-result').textContent = entry.ok === null ? t('traffic.pending')
+        : [entry.status ?? (entry.ok ? 'OK' : null), entry.ok ? null : entry.error ?? t('traffic.failed'), entry.incoming ? null : entry.ms + ' ms']
+          .filter(Boolean).join(' · ');
+      if (entry.quota) {
+        const quota = row.querySelector('.traffic-quota');
+        quota.textContent = trafficQuota(entry.quota);
+        quota.classList.toggle('used', entry.quota.used > 0);
+        quota.title = entry.quota.others ? t('traffic.othersTitle') : entry.quota.estimated ? t('traffic.estimatedTitle') : '';
+      }
+      if (row.open) void showTrafficDetail(row);
+    }
+    if (!row.isConnected) { if (newer) newer.after(row); else list.prepend(row); }
+    newer = row;
+  }
+  for (const row of known.values()) row.remove();
+  if (top > 0) list.scrollTop = top + list.scrollHeight - height;
+  list.dataset.filter = filter;
+  const used = entries.reduce((sum, e) => sum + (e.quota?.used ?? 0), 0);
+  $('traffic-count').textContent = t('traffic.count', { n: entries.filter(e => filter === 'all' || e.channel === filter).length })
+    + (filter === 'homekit' ? '' : ' · ' + t('traffic.total', { used: (entries.some(e => e.quota?.estimated) ? '≈ ' : '') + used }));
+}
+async function loadTraffic() {
+  clearTimeout(trafficTimer);
+  try { const entries = await call('traffic'); if ($('traffic').open) drawTraffic(entries); } catch { /* informative only */ }
+  clearTimeout(trafficTimer);
+  if ($('traffic').open) trafficTimer = setTimeout(loadTraffic, TRAFFIC_MS);
+}
+$('traffic-open').addEventListener('click', () => { $('traffic-list').replaceChildren(); $('traffic').showModal(); void loadTraffic(); });
+$('traffic-filter').addEventListener('change', () => { $('traffic-list').scrollTop = 0; void loadTraffic(); });
+$('traffic').addEventListener('close', () => { clearTimeout(trafficTimer); $('traffic-list').replaceChildren(); });
 const METHOD_KEY = 'tadomngr.loginMethod';
 const loginMethod = () => {
   const value = document.querySelector('input[name="method"]:checked')?.value;
@@ -1124,7 +1247,7 @@ $('refresh').addEventListener('click', () => run(async () => {
 
 /* Local autopilot panel. Nothing here decides anything: the main process runs the autopilot and keeps
    its settings; this only shows them, the journal, and sends a closed set of setting changes. */
-const REASONS = ['programme', 'absence', 'fenetre', 'hors-gel', 'manuel'];
+const REASONS = ['programme', 'absence', 'fenetre', 'hors-gel', 'seuils', 'manuel'];
 const reasonName = reason => (REASONS.includes(reason) ? t('reason.' + reason) : reason);
 // One line that says who drives the heating right now, shown on the panel's title.
 function autopilotState(state) {
@@ -1157,6 +1280,80 @@ function showLocalState(tone, label) {
 }
 let autopilotOpened = false;
 function renderAutopilot(state) { keepScroll(() => drawAutopilot(state), $('ap-journal')); }
+
+// One room of the settings: its delta, and what the range does. It is turned on and off on the room's card.
+function rangeRow(homeId, room, delta, stuck, generation) {
+  const row = node('div', undefined, 'ap-range-row');
+  row.dataset.room = room.id;
+  const label = node('label');
+  const input = node('input');
+  Object.assign(input, { type: 'number', min: '0.1', max: '5', step: '0.1', required: true, value: String(delta) });
+  label.append(node('strong', room.name), node('span', '±'), input, node('span', '°C'));
+  const status = node('span', undefined, 'hint ap-range-status');
+  status.setAttribute('role', 'status');
+  const change = (notice, ...request) => run(async () => {
+    try {
+      const result = await call(...request);
+      if (result.applied) say(t(notice, { room: room.name }));
+    } finally {
+      // Draw the saved value again, also after a refusal.
+      delete $('ap-range-rooms').dataset.signature;
+      await loadAutopilot();
+    }
+  });
+  input.addEventListener('change', () => {
+    if (input.reportValidity()) change('ap.range.saved', 'autopilotDelta', homeId, room.id, input.valueAsNumber);
+  });
+  row.append(label, status);
+  // A room that can no longer be controlled has no controls on its card.
+  if (stuck) {
+    const disable = node('button', t('ap.range.disable'));
+    disable.type = 'button';
+    disable.addEventListener('click', () => change(localMode ? 'ap.range.removed' : 'ap.range.cloudRemoved',
+      'autopilotRange', homeId, room.id, null, generation));
+    row.append(disable);
+  }
+  return row;
+}
+
+function drawRanges(state) {
+  pilotState = state ?? null;
+  $('ap-ranges').hidden = !activeHome || !state;
+  if ($('ap-ranges').hidden) return;
+  const { id: homeId, generation } = activeHome;
+  $('ap-range-cloud-hint').hidden = localMode;
+  $('ap-range-cloud-hint').textContent = t(state.bridge ? 'ap.range.bridgeHint' : 'ap.range.cloudHint');
+  const eligible = new Map(rooms.filter(room => (localMode || room.type === 'HEATING') && (room.controllable || heldRange(room)))
+    .map(room => [room.id, { id: room.id, name: roomName(room), controllable: !!room.controllable }]));
+  for (const key of Object.keys(state.settings.ranges ?? {})) {
+    const [home, id] = key.split(':').map(Number);
+    if (home === homeId && !eligible.has(id) && heldRange({ id })) eligible.set(id, { id, name: t('room.name', { id }), controllable: false });
+  }
+  const items = [...eligible.values()].map(room => [room, deltaOf(room), !room.controllable && !!heldRange(room)]);
+  const list = $('ap-range-rooms');
+  // Keep edits in progress when a periodic refresh only updates the status.
+  const signature = JSON.stringify([homeId, generation, localMode, lang, items]);
+  if (list.dataset.signature !== signature) {
+    list.dataset.signature = signature;
+    list.replaceChildren(...items.map(([room, delta, stuck]) => rangeRow(homeId, room, delta, stuck, generation)));
+    if (!items.length) list.append(node('p', t('ap.range.none'), 'hint'));
+  }
+  for (const row of list.querySelectorAll('.ap-range-row')) {
+    const range = heldRange({ id: Number(row.dataset.room) });
+    const label = range ? t('ap.range.status', { min: numeric(range.min), max: numeric(range.max), phase: t('ap.range.' + range.phase) })
+      : t('ap.range.inactive');
+    const status = row.querySelector('.ap-range-status');
+    if (status.textContent !== label) status.textContent = label;
+  }
+  // The cards follow; an open one keeps what the user set.
+  for (const room of rooms) {
+    const card = $('rooms').querySelector(`article[data-room="${room.id}"]`);
+    if (!card) continue;
+    showState(card, room);
+    if (card.classList.contains('flipped')) card.showHold?.(); else card.resetHold?.();
+  }
+}
+
 function drawAutopilot(state) {
   const { settings } = state;
   $('ap-failover').checked = settings.failover;
@@ -1164,32 +1361,34 @@ function drawAutopilot(state) {
   $('ap-away').checked = settings.away; $('ap-window').checked = settings.openWindow;
   if (document.activeElement !== $('ap-away-celsius')) $('ap-away-celsius').value = String(settings.awayCelsius);
   // Away and open window apply whenever the autopilot may drive: chosen local mode or a cut with relay on.
-  const usable = localMode ? settings.enabled || state.driving : settings.failover;
+  const usable = localMode ? state.driving : settings.failover;
   for (const id of ['ap-away', 'ap-away-celsius', 'ap-window']) $(id).dataset.blocked = String(!usable);
   $('ap-rules-hint').textContent = localMode ? (usable ? t('ap.rulesLocal') : t('ap.rulesLocalOff'))
     : (usable ? t('ap.rulesCloud') : t('ap.rulesCloudOff'));
-  showLocalState(...autopilotState(state));
+  showLocalState(...(!localMode && state.cloud?.running ? ['cloud', t('ap.state.cloudRanges')] : autopilotState(state)));
   // Open by default where it matters (local mode, cut); the user's own choice is kept afterwards.
   if (!autopilotOpened) { $('autopilot').open = localMode || !!state.outage; autopilotOpened = true; }
+  const pilot = localMode ? state : state.cloud;
   $('ap-status').textContent = [
-    state.running ? (state.lastRun ? t('ap.lastRun', { time: clockTime(state.lastRun) }) : t('ap.firstRun')) : t('ap.stopped'),
-    state.error ? t('ap.error', { error: message(state.error) || state.error }) : '',
+    pilot?.running ? (pilot.lastRun ? t('ap.lastRun', { time: clockTime(pilot.lastRun) }) : t('ap.firstRun')) : t('ap.stopped'),
+    pilot?.error ? t('ap.error', { error: message(pilot.error) || pilot.error }) : '',
     state.windows?.length ? t('ap.windows', { n: state.windows.length }) : '',
     state.journal?.length ? t('ap.actions', { n: state.journal.length }) : '',
   ].filter(Boolean).join(' · ');
   $('ap-journal').replaceChildren(...(state.journal ?? []).map(journalLine));
   if (!state.journal?.length) $('ap-journal').append(node('li', t('ap.noAction'), 'empty'));
+  drawRanges(pilot);
   lock();
 }
 async function loadAutopilot() {
-  // Local mode: driving settings and activity. Cloud mode, classic home: the whole local-mode set-up
-  // (bridge pairing, programme copy, relay), the settings only once a bridge is paired.
-  const show = localMode || activeHome?.generation === 'CLASSIC';
+  const show = localMode || !!activeHome;
   $('autopilot').hidden = !show;
-  if (!show) { showLocalState(null); return; }
+  if (!activeHome) $('ap-ranges').hidden = true;
+  if (!show) { pilotState = null; showLocalState(null); return; }
   let paired = localMode;
-  $('ap-bridge').hidden = localMode;
-  if (!localMode) {
+  const showBridge = !localMode && activeHome?.generation === 'CLASSIC';
+  $('ap-bridge').hidden = !showBridge;
+  if (showBridge) {
     mountLocal(true);
     try {
       const status = await call('localStatus');
@@ -1197,20 +1396,22 @@ async function loadAutopilot() {
       paired = status.paired && !status.problem;
     } catch { paired = false; }
   }
-  for (const id of ['ap-relay', 'ap-startup', 'ap-rules', 'ap-activity']) $(id).hidden = !paired;
-  if (!paired) {
-    showLocalState('', t('ap.noBridge'));
-    lock();
-    return;
+  for (const id of ['ap-relay', 'ap-rules']) $(id).hidden = !paired;
+  try {
+    const state = await call('autopilot');
+    $('ap-startup').hidden = !paired && !state.cloud?.running;
+    renderAutopilot(state);
+    if (!paired && !state.cloud?.running) showLocalState('cloud', t('ap.state.cloud'));
+  } catch { /* informative only */ }
+  if (!$('ap-startup').hidden) {
+    try { $('ap-autostart').checked = (await call('background')).autostart; } catch { /* informative only */ }
   }
-  try { renderAutopilot(await call('autopilot')); } catch { /* informative only */ }
-  try { $('ap-autostart').checked = (await call('background')).autostart; } catch { /* informative only */ }
 }
 function setAutopilot(patch) {
   run(async () => {
     const state = await call('autopilotSet', patch);
     if (state.cancelled) say(t('ap.notEnabled'));
-    renderAutopilot({ ...state, journal: (await call('autopilot')).journal });
+    renderAutopilot(await call('autopilot'));
   });
 }
 $('ap-enabled').addEventListener('change', () => setAutopilot({ enabled: $('ap-enabled').checked }));
@@ -1228,9 +1429,9 @@ $('ap-away-celsius').addEventListener('change', () => {
 // In local mode nothing costs quota: the room view and the journal follow the autopilot every minute.
 setInterval(() => {
   if (!localMode || busy || !activeHome) return;
-  void loadAutopilot();
   // Never redraw the cards under a setpoint being typed.
   if ($('history').hidden && !$('rooms').contains(document.activeElement) && !openCard()) run(refresh);
+  else void loadAutopilot();
 }, 60000);
 
 /* Internet cut and return. The main process switches modes; this page follows its notices. */
@@ -1242,6 +1443,7 @@ async function updateBanner() {
   banner.hidden = !banner.textContent;
 }
 window.tado.onEvent(type => {
+  if (type === 'cloud-range') { if (!localMode && activeHome) void loadAutopilot(); return; }
   if (type === 'live') { void pullLive(); return; }
   if (type === 'outage') {
     run(async () => {

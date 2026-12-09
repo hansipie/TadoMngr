@@ -31,6 +31,21 @@
     <p id="schedule-note" class="hint"></p>
     <form method="dialog"><button id="schedule-close" class="primary" data-free="true" data-i18n="common.close">Fermer</button></form>
   </dialog>
+  <dialog id="traffic" aria-labelledby="traffic-title">
+    <h2 id="traffic-title" data-i18n="traffic.title">Communications</h2>
+    <p class="hint" data-i18n="traffic.hint">Échanges avec le bridge (HomeKit) et tado° (cloud) depuis le démarrage, gardés en mémoire seulement. Les identifiants n’y figurent pas.</p>
+    <div class="traffic-bar">
+      <label><span data-i18n="traffic.show">Afficher</span>
+        <select id="traffic-filter" data-free="true">
+          <option value="all" data-i18n="traffic.all">Tout</option>
+          <option value="homekit">HomeKit</option>
+          <option value="cloud">Cloud</option>
+        </select></label>
+      <span class="hint" id="traffic-count" role="status"></span>
+    </div>
+    <div id="traffic-list" data-filter="all" tabindex="0" role="region" aria-labelledby="traffic-title"></div>
+    <form method="dialog"><button id="traffic-close" class="primary" data-free="true" data-i18n="common.close">Fermer</button></form>
+  </dialog>
   <main>
     <div class="toolbar" id="toolbar" hidden>
       <div class="tabs" role="tablist" aria-label="Vue" data-i18n-attr="aria-label:tabs.label">
@@ -160,9 +175,16 @@
             <span class="badge warn" data-i18n="ap.experimental">expérimental</span></label>
           <p class="hint" id="ap-rules-hint"></p>
         </fieldset>
+        <fieldset id="ap-ranges" hidden>
+          <legend data-i18n="ap.ranges">Maintenir entre deux seuils</legend>
+          <p class="hint" data-i18n="ap.rangesHint">Le chauffage démarre au seuil bas et se coupe au seuil haut.</p>
+          <p class="hint" id="ap-range-cloud-hint" data-i18n="ap.range.cloudHint" hidden></p>
+          <div id="ap-range-rooms"></div>
+        </fieldset>
         <fieldset id="ap-activity">
           <legend data-i18n="ap.activity">Activité</legend>
           <p class="hint" id="ap-status"></p>
+          <button type="button" id="traffic-open" data-free="true" data-i18n="traffic.open">Voir les communications</button>
           <ul id="ap-journal"></ul>
         </fieldset>
       </div>

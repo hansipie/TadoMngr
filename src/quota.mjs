@@ -82,6 +82,7 @@ export class Quota {
     if (!scope) return;
     const limit = parseRateLimit(headers?.get?.('ratelimit'));
     if (scope === 'api') {
+      this.#expireApi(this.now());
       if (Number.isInteger(limit?.r)) {
         this.#remaining = limit.r; this.#estimated = false; this.#observedAt = this.now();
       }
@@ -100,6 +101,7 @@ export class Quota {
      read would dip into the share kept for heating commands (the caller asks the user). */
   check({ requests, atLeast }, { command = false } = {}) {
     const now = this.now();
+    this.#expireApi(now);
     if (this.#blocked.api > now) {
       throw new ProtocolError('QUOTA_EXHAUSTED', 429, Math.ceil((this.#blocked.api - now) / 1000));
     }
@@ -111,6 +113,7 @@ export class Quota {
 
   status() {
     const now = this.now();
+    this.#expireApi(now);
     return {
       remaining: this.#remaining, estimated: this.#estimated, limit: this.#limit, observedAt: this.#observedAt,
       blockedUntil: this.#blocked.api > now ? this.#blocked.api : null,
@@ -118,5 +121,15 @@ export class Quota {
       reserve: this.reserve, counts: { ...this.#counts },
       total: Object.values(this.#counts).reduce((a, b) => a + b, 0), auth: this.#auth,
     };
+  }
+
+  #expireApi(now) {
+    if (this.#blocked.api > now) return;
+    if (this.#blocked.api || (this.#observedAt !== null && now - this.#observedAt >= 24 * 3600000)) {
+      this.#blocked.api = 0;
+      this.#remaining = null;
+      this.#estimated = false;
+      this.#observedAt = null;
+    }
   }
 }

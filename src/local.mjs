@@ -159,12 +159,13 @@ export class LocalClient {
     throw new ProtocolError('LOCAL_RESUME_UNSUPPORTED');
   }
 
-  /* Autopilot write: a heating setting decided locally (programme, absence, open window, frost guard).
+  /* Autopilot write: a heating setting decided locally.
      Returns what was sent, setpoint brought onto the bridge's step and bounds. */
-  setRoom(homeId, roomId, { power, celsius }) {
+  setRoom(homeId, roomId, { power, celsius }, stillNeeded = () => true) {
     return this.#exclusive(async () => {
-      this.#require();
       const room = this.#rooms.get(homeId)?.find(r => r.id === roomId);
+      if (!stillNeeded(room)) return null;
+      this.#require();
       if (!room?.controllable) throw new ProtocolError('ROOM_NOT_CONTROLLABLE');
       if (power === 'OFF') {
         await this.link.write(room.aid, [[HAP.targetState, STATE.OFF]]);

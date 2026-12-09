@@ -109,6 +109,17 @@ function stepPath(intervals, x, y) {
   return d;
 }
 
+/* Grid marks on the local clock every few hours (0h, 3h, 6h…), wherever the data starts: a tado° day report often
+   starts a quarter of an hour before midnight. Steps of one real hour from a round hour, so that a daylight-saving
+   day keeps its marks on round hours (the repeated hour of the autumn appears twice). */
+function hourTicks(x0, x1, every = 3) {
+  const start = new Date(x0);
+  start.setMinutes(0, 0, 0);
+  const ticks = [];
+  for (let t = start.getTime(); t <= x1; t += 3600000) if (t >= x0 && new Date(t).getHours() % every === 0) ticks.push(t);
+  return ticks;
+}
+
 /* One plot: shared x-domain, single y-axis, direct labels in the right margin, crosshair. */
 function plot(parent, { width, height, x0, x1, y0, y1, yStep, unit, series, label, shade = [] }) {
   const svg = el('svg', { width, height, role: 'img', 'aria-label': label, class: 'plot' }, parent);
@@ -119,7 +130,7 @@ function plot(parent, { width, height, x0, x1, y0, y1, yStep, unit, series, labe
     el('line', { x1: MARGIN.left, x2: MARGIN.left + pw, y1: y(v), y2: y(v), stroke: COLORS.grid, class: 'grid' }, svg);
     el('text', { x: MARGIN.left - 8, y: y(v) + 4, 'text-anchor': 'end', class: 'tick' }, svg).textContent = fmt(v, yStep % 1 ? 1 : 0) + unit;
   }
-  for (let t = x0, h = 0; t <= x1; t += 3 * 3600000, h += 3) {
+  for (const t of hourTicks(x0, x1)) {
     el('line', { x1: x(t), x2: x(t), y1: MARGIN.top, y2: MARGIN.top + ph, stroke: COLORS.grid, class: 'grid' }, svg);
     el('text', { x: x(t), y: height - 6, 'text-anchor': 'middle', class: 'tick' }, svg).textContent = pad2(new Date(t).getHours()) + 'h';
   }

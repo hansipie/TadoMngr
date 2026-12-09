@@ -214,6 +214,35 @@ test('X snapshot uses hops rooms, not classic zones, with observed fixed scale',
   assert.deepEqual(f.rooms[0].scale, { min: 5, max: 30, step: 0.1 });
 });
 
+test('cloud range reads reuse classic room metadata and a stopped command sends nothing', async () => {
+  const f = await ready('CLASSIC');
+  const before = f.requests.length;
+  const expiry = '2026-12-09T15:00:00Z';
+  f.respond({ zoneStates: { 7: { tadoMode: 'AWAY', link: { state: 'ONLINE' },
+    sensorDataPoints: { insideTemperature: { celsius: 21 } }, setting: { power: 'OFF' },
+    overlay: { termination: { projectedExpiry: expiry } } } } });
+  assert.deepEqual(f.client.cost('rangeSnapshot', [42, 'CLASSIC']), { requests: 1, atLeast: false });
+  const [room] = await f.client.rangeSnapshot(42, 'CLASSIC');
+  assert.equal(room.current, 21);
+  assert.equal(room.power, 'OFF');
+  assert.equal(room.until, Date.parse(expiry));
+  assert.equal(room.away, true);
+  assert.equal(room.controllable, true);
+  await f.client.command(42, 'CLASSIC', 7, { action: 'set', power: 'ON', temperature: 22, mode: 'TIMER', seconds: 5400 }, () => false);
+  assert.deepEqual(f.requests.slice(before).map(request => request.url), [contract.classic.states]);
+});
+
+test('the presence of a tado° X home comes from its state; a refusal leaves it unknown', async () => {
+  const f = await ready('LINE_X');
+  f.respond({ presence: 'AWAY' });
+  assert.equal(await f.client.away(42), true);
+  assert.equal(f.requests.at(-1).url, 'https://my.tado.com/api/v2/homes/42/state');
+  f.respond({}, 404);
+  assert.equal(await f.client.away(42), null);
+  f.respond({}, 503);
+  await assert.rejects(f.client.away(42));
+});
+
 for (const generation of ['CLASSIC', 'LINE_X']) {
   const spec = generation === 'CLASSIC' ? contract.classic : contract.lineX;
   for (const [mode, key] of [['TIMER', 'heatingTimer'], ['MANUAL', 'heatingManual'], ['NEXT_TIME_BLOCK', 'heatingNext']]) {

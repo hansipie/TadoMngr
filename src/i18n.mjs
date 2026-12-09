@@ -104,13 +104,17 @@ const TEXT = {
     'local.detail': '. Envoyée au bridge par HomeKit, sur le réseau local. '
       + 'Sa durée suit le réglage de la pièce dans tado° : le choix de durée de Tado° Manager ne s’applique pas ici.',
     'failover.title': 'Relais automatique en cas de coupure',
-    'failover.message': 'Si internet est coupé, Tado° Manager passera seul en mode local et appliquera les programmes copiés.',
+    'failover.message': 'Si internet est coupé, Tado° Manager passera en mode local et appliquera les seuils configurés ainsi que les programmes copiés des autres pièces.',
     'failover.detail': 'La coupure est constatée après environ une minute d’échecs de connexion au serveur tado° (sans consommer de quota). '
       + 'Au retour d’internet, le cloud redevient la référence et Tado° Manager vous propose, pièce par pièce, de rendre la main '
       + 'au programme tado°. Fonctionne tant que Tado° Manager est ouvert.',
     'autopilot.title': 'Pilotage local automatique',
+    'range.title': 'Maintenir la température',
+    'range.stops': 'Le maintien automatique de cette pièce sera désactivé.',
+    'range.confirm': 'Autoriser Tado° Manager à piloter automatiquement le chauffage de {room} entre {min} et {max} °C ?',
+    'range.cloudDetail': 'Les relevés et les commandes utilisent le quota du compte tado°. Chaque commande s’annule automatiquement après 90 minutes.',
     'autopilot.message': 'Tado° Manager appliquera lui-même les programmes copiés, sans demander de confirmation.',
-    'autopilot.detail': 'Dès l’activation, chaque pièce est remise sur le créneau en cours de son programme ; ensuite, une consigne '
+    'autopilot.detail': 'Dès l’activation, les pièces qui suivent un programme reprennent le créneau en cours. Ensuite, une consigne '
       + 'est envoyée à chaque changement de créneau. Une commande faite à la main reste en place jusqu’au créneau suivant. '
       + 'Le pilotage continue fenêtre fermée tant que Tado° Manager tourne (icône dans la barre). Toutes les actions sont notées dans le journal.',
     'migrate.running': 'L’ancienne version (MyTado) est encore ouverte. Quittez-la (menu de son icône, '
@@ -190,13 +194,17 @@ const TEXT = {
     'local.detail': '. Sent to the bridge over HomeKit, on the local network. '
       + 'Its duration follows the room’s setting in tado°: Tado° Manager’s choice of duration does not apply here.',
     'failover.title': 'Automatic relay during an outage',
-    'failover.message': 'If the internet goes down, Tado° Manager will switch to local mode by itself and apply the copied schedules.',
+    'failover.message': 'If the internet goes down, Tado° Manager will switch to local mode, apply the configured temperature ranges and run copied schedules for the other rooms.',
     'failover.detail': 'The outage is noticed after about a minute of failed connections to the tado° server (without using any quota). '
       + 'When the internet is back, the cloud is the reference again and Tado° Manager offers, room by room, to give control back '
       + 'to the tado° schedule. Works as long as Tado° Manager is open.',
     'autopilot.title': 'Automatic local control',
+    'range.title': 'Maintain the temperature',
+    'range.stops': 'Automatic temperature control of this room will be turned off.',
+    'range.confirm': 'Allow Tado° Manager to automatically control the heating in {room} between {min} and {max} °C?',
+    'range.cloudDetail': 'Readings and commands use your tado° account’s quota. Each command expires automatically after 90 minutes.',
     'autopilot.message': 'Tado° Manager will apply the copied schedules itself, without asking for confirmation.',
-    'autopilot.detail': 'As soon as it is turned on, each room is set to the current block of its schedule; then a setpoint '
+    'autopilot.detail': 'As soon as it is turned on, rooms using a schedule return to the current block. A setpoint '
       + 'is sent at each change of block. A command made by hand stays in place until the next block. '
       + 'Control goes on with the window closed as long as Tado° Manager runs (tray icon). Every action is written in the log.',
     'migrate.running': 'The former version (MyTado) is still open. Quit it (menu of its icon, '

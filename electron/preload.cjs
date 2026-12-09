@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('tado', Object.freeze({
   deviceStart: () => invoke('deviceStart'),
   deviceWait: remember => invoke('deviceWait', remember === true),
   quota: () => invoke('quota'),
+  traffic: () => invoke('traffic'),
+  trafficDetail: id => invoke('trafficDetail', id),
   setReserve: value => invoke('setReserve', value),
   estimate: (action, args) => invoke('estimate', action, args),
   logout: () => invoke('logout'),
@@ -23,6 +25,8 @@ contextBridge.exposeInMainWorld('tado', Object.freeze({
   copySchedules: homeId => invoke('copy', homeId),
   autopilot: () => invoke('autopilot'),
   autopilotSet: patch => invoke('autopilotSet', patch),
+  autopilotRange: (home, room, celsius, generation) => invoke('autopilotRange', home, room, celsius, generation),
+  autopilotDelta: (home, room, delta) => invoke('autopilotDelta', home, room, delta),
   startup: () => invoke('startup'),
   connectivity: () => invoke('connectivity'),
   reconcile: () => invoke('reconcile'),
@@ -31,7 +35,7 @@ contextBridge.exposeInMainWorld('tado', Object.freeze({
   backgroundSet: on => invoke('backgroundSet', on),
   // Main-process notices, from a closed list; no data travels with them.
   onEvent: callback => ipcRenderer.on('tadomngr-event', (_event, type) => {
-    if (['outage', 'online', 'online-login', 'live'].includes(type)) callback(type);
+    if (['outage', 'online', 'online-login', 'live', 'cloud-range'].includes(type)) callback(type);
   }),
   homes: () => invoke('homes'),
   snapshot: (homeId, generation) => invoke('snapshot', homeId, generation),
