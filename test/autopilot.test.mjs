@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { Autopilot, DEFAULTS, SettingsFile, decide, rangeAround, validSettings } from '../src/autopilot.mjs';
+import { Autopilot, DEFAULTS, SettingsFile, decide, rangeAround, safetyCelsius, validSettings } from '../src/autopilot.mjs';
 import { Journal } from '../src/journal.mjs';
 import { LocalHistory } from '../src/local-history.mjs';
 import { ProtocolError } from '../src/transport.mjs';
@@ -139,13 +139,14 @@ test('temperature ranges work independently of schedules and hold each phase bet
     '42:1': { min: 19, max: 21 }, '42:2': { min: 20, max: 22 },
   });
   await p.autopilot.tick();
-  assert.deepEqual(p.writes, [[2, 'ON', 22]]);
+  // Room 1 sits between its thresholds with the heat off: the idle phase, held by the safety setpoint.
+  assert.deepEqual(p.writes, [[1, 'ON', 18.5], [2, 'ON', 22]]);
   for (const current of [19, 20, 20.9, 21, 20, 19.1, 19]) {
     p.rooms[0].current = current;
     p.advance(MIN);
     await p.autopilot.tick();
   }
-  assert.deepEqual(p.writes, [[2, 'ON', 22], [1, 'ON', 21], [1, 'OFF', null], [1, 'ON', 21]]);
+  assert.deepEqual(p.writes, [[1, 'ON', 18.5], [2, 'ON', 22], [1, 'ON', 21], [1, 'ON', 18.5], [1, 'ON', 21]]);
   assert.equal((await p.journal.list({ limit: 1 }))[0].reason, 'seuils');
   p.rooms[0].target = 18;
   await p.autopilot.tick();
@@ -173,7 +174,7 @@ test('a range respects manual control until the next phase and still applies win
   assert.equal(p.autopilot.status().rangeStates['42:1'], 'manual');
   p.rooms[0].current = 21;
   await p.autopilot.tick();
-  assert.deepEqual(p.writes, [[1, 'OFF', null]]);
+  assert.deepEqual(p.writes, [[1, 'ON', 18.5]]);
   p.advance(11 * MIN);
   p.rooms[0].current = 19;
   await p.autopilot.tick();
@@ -195,7 +196,7 @@ test('a range respects manual control until the next phase and still applies win
 test('a manual command that keeps the room from the other threshold ends after 2 hours', async t => {
   for (const [manual, start, held, expected] of [
     [{ power: 'OFF' }, 20, 12, [1, 'ON', 21]],
-    [{ power: 'ON', target: 24 }, 22, 24, [1, 'OFF', null]],
+    [{ power: 'ON', target: 24 }, 22, 24, [1, 'ON', 18.5]],
   ]) {
     const p = await pilot([room({ current: start, target: 21, program: null })], {});
     t.after(() => rm(p.dir, { recursive: true, force: true }));
@@ -227,6 +228,26 @@ test('an open-window pause replaces the manual command and the range resumes aft
   assert.deepEqual(p.writes, [[1, 'OFF', null]]);
   p.advance(16 * MIN); await p.autopilot.tick();
   assert.deepEqual(p.writes, [[1, 'OFF', null], [1, 'ON', 21]]);
+});
+
+test('past the upper threshold a range sets a safety setpoint below the lower one, on the step, capped when away', async t => {
+  assert.equal(safetyCelsius({ min: 19, max: 21 }, scale), 18.5);
+  assert.equal(safetyCelsius({ min: 19.3, max: 20.3 }, { min: 5, max: 25, step: 0.5 }), 18.5, 'rounded down, never up');
+  assert.equal(safetyCelsius({ min: 5.2, max: 6 }, scale), 5, 'not below the lowest setpoint');
+  assert.equal(safetyCelsius({ min: 19, max: 21 }, scale, { away: true, awayCelsius: 16 }), 16);
+  const p = await pilot([room({ current: 21.2, power: 'ON', target: 21, program: null })], {});
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  await p.autopilot.updateRange(42, p.rooms[0], { min: 19, max: 21 });
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, [[1, 'ON', 18.5]]);
+  assert.equal(p.autopilot.status().rangeStates['42:1'], 'idle');
+  // After a restart, a setpoint below the lower threshold is recognised as the idle phase.
+  const q = await pilot([room({ current: 20, power: 'ON', target: 18.5, program: null })], {});
+  t.after(() => rm(q.dir, { recursive: true, force: true }));
+  await q.autopilot.updateRange(42, q.rooms[0], { min: 19, max: 21 });
+  await q.autopilot.tick();
+  assert.deepEqual(q.writes, []);
+  assert.equal(q.autopilot.status().rangeStates['42:1'], 'idle');
 });
 
 test('a range follows the delta of its room around the temperature of the card', async t => {

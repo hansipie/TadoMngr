@@ -7,6 +7,8 @@ import { ProtocolError } from './transport.mjs';
    or keeps selected rooms within their temperature ranges. Window detection can pause either mode,
    with frost protection when the decision would leave the heat off. Away caps the setpoints of both modes;
    when a cloud reading says the home is away, the range hands the room back to tado° instead.
+   Past the upper threshold, a range does not switch the heat off: it sets a safety setpoint half a degree below
+   the lower threshold, so tado° still holds the room if Tado° Manager stops or reads it late.
    A manual change lasts until the next block or heating phase, respectively, and at most 2 hours under a range:
    the manual setting itself can keep the room from ever reaching the other threshold.
    A failed write is not replayed blindly: the state is read again at the next pass and the setting is sent
@@ -21,6 +23,8 @@ export const validDelta = delta => Number.isFinite(delta) && delta >= 0.1 && del
 export const rangeAround = (celsius, delta) => ({ min: Number((celsius - delta).toFixed(2)), max: Number((celsius + delta).toFixed(2)) });
 export const recentred = (range, delta) => ({ ...range, ...rangeAround((range.min + range.max) / 2, delta) });
 const FROST = { below: 5, celsius: 7 };
+// How far below the lower threshold the safety setpoint of the idle phase sits.
+const SAFETY_MARGIN = 0.5;
 const WINDOW = { drop: 1.5, withinMs: 10 * 60000, offMs: 15 * 60000 };
 const RETRY_MS = 5 * 60000;
 const MANUAL_MS = 2 * 60 * 60000;
@@ -77,6 +81,14 @@ export class SettingsFile {
     await rename(temporary, this.file);
     return valid;
   }
+}
+
+// The safety setpoint of the idle phase, on the room's step and never above lower threshold − margin
+// (clamped to the room's lowest setpoint). Away caps it like the heating setpoint.
+export function safetyCelsius(range, scale, { away = false, awayCelsius = DEFAULTS.awayCelsius } = {}) {
+  const target = Math.min(range.min - SAFETY_MARGIN, away ? awayCelsius : Infinity);
+  const value = fit(scale, target);
+  return value > target + 1e-9 ? fit(scale, value - (scale.step ?? 0.1)) : value;
 }
 
 const same = (room, want) => (want.power === 'OFF' ? room.power === 'OFF'
@@ -287,15 +299,18 @@ export class Autopilot {
         state.rangeStatus = 'waiting';
         return;
       }
-      const phase = room.current <= range.min ? 'ON' : room.current >= range.max ? 'OFF' : state.phase ?? room.power;
+      // Without a known phase, a setpoint below the lower threshold is the safety setpoint: the idle phase.
+      const idle = room.power === 'OFF' || (room.power === 'ON' && Number.isFinite(room.target) && room.target < range.min);
+      const phase = room.current <= range.min ? 'ON' : room.current >= range.max ? 'OFF'
+        : state.phase ?? (room.power !== 'ON' && room.power !== 'OFF' ? null : idle ? 'OFF' : 'ON');
       if (phase !== 'ON' && phase !== 'OFF') { state.rangeStatus = 'waiting'; return; }
       state.phase = phase;
       if (state.manualPhase === 'next') state.manualPhase = phase;
       if (state.manualPhase !== phase || now >= state.manualUntil) state.manualPhase = null;
       if (room.away === true) { await this.#release(homeId, room, key, state, active); return; }
       const { away, awayCelsius } = this.settings;
-      rangeWant = { power: phase, celsius: phase !== 'ON' ? null : away ? Math.min(range.max, awayCelsius) : range.max,
-        reason: away ? 'absence' : 'seuils' };
+      rangeWant = { power: 'ON', reason: away ? 'absence' : 'seuils',
+        celsius: phase === 'OFF' ? safetyCelsius(range, room.scale, { away, awayCelsius }) : away ? Math.min(range.max, awayCelsius) : range.max };
     }
     const manual = range && !!state.manualPhase;
     const manualNeedsFrost = manual && room.power === 'OFF' && room.current < FROST.below;
@@ -308,7 +323,7 @@ export class Autopilot {
     if (range) {
       const held = manual && want.reason === rangeWant.reason;
       state.rangeStatus = held ? 'manual' : want.reason === 'fenetre' ? 'window'
-        : want.reason === 'hors-gel' ? 'frost' : want.reason === 'absence' ? 'away' : want.power === 'ON' ? 'heating' : 'idle';
+        : want.reason === 'hors-gel' ? 'frost' : want.reason === 'absence' ? 'away' : state.phase === 'ON' ? 'heating' : 'idle';
       if (held) return;
     } else {
       if (state.hold) { Object.assign(state, { decision, pending: null, hold: false }); return; }

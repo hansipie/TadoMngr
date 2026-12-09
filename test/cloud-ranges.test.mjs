@@ -69,11 +69,11 @@ for (const generation of ['CLASSIC', 'LINE_X']) {
     f.room.current = 21;
     f.advance(15);
     await f.cloud.tick();
-    assert.equal(f.writes.at(-1)[3].power, 'OFF');
+    assert.deepEqual([f.writes.at(-1)[3].power, f.writes.at(-1)[3].temperature], ['ON', 18.5], 'safety setpoint, not OFF');
     f.room.current = 20;
     f.advance(75);
     await f.cloud.tick();
-    assert.equal(f.writes.length, 3, 'renew the OFF command before it expires');
+    assert.equal(f.writes.length, 3, 'renew the safety command before it expires');
     assert.equal(f.entries.at(-1).reason, 'seuils');
     f.disconnect();
     await f.cloud.tick({ force: true });
@@ -149,15 +149,15 @@ test('with a bridge, ranges react within a minute and tado° is read only before
   const f = await bridged();
   assert.equal(f.cloud.status().bridge, true);
   assert.equal(f.reads.length, 1);
-  assert.equal(f.writes[0][3].power, 'OFF');
+  assert.equal(f.writes[0][3].temperature, 18.5);
   for (let i = 0; i < 10; i++) await f.minute(19.5);
   assert.equal(f.reads.length, 1);
   await f.minute(19);
-  assert.deepEqual([f.reads.length, f.writes.length, f.writes.at(-1)[3].power], [2, 2, 'ON']);
+  assert.deepEqual([f.reads.length, f.writes.length, f.writes.at(-1)[3].temperature], [2, 2, 21]);
   await f.minute(19.2);
   assert.deepEqual([f.reads.length, f.writes.length], [2, 2], 'the command sent is remembered');
   await f.minute(21);
-  assert.deepEqual([f.reads.length, f.writes.length, f.writes.at(-1)[3].power], [3, 3, 'OFF']);
+  assert.deepEqual([f.reads.length, f.writes.length, f.writes.at(-1)[3].temperature], [3, 3, 18.5]);
 });
 
 test('with a bridge, a steady day costs one reading and one renewal an hour on a small quota', async () => {
