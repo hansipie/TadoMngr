@@ -28,6 +28,7 @@
 
 ## Highlights
 
+- 🎯 **Temperature range control** for each room in cloud and HomeKit local modes. Choose a target and an adjustable margin (±0.5 °C by default). At the lower threshold the app starts heating, and at the upper threshold it lowers the setpoint to a safety value.
 - 🌡️ **Every room at a glance**: temperature, humidity, setpoint, current heating, mode (schedule, manual, Boost, away, off).
 - 🎛️ **A dial for the setpoint**, from 5 °C to OFF, and a slider for its duration (next time block, a duration, until further notice). Every command is confirmed.
 - 🏠 **The whole home in one click**: away / home, schedule, 30-minute Boost, turn everything off.
