@@ -244,6 +244,19 @@ test('live feed follows the HomeKit session: events, periodic reading without th
     const before = polls;
     await sleep(50);
     assert.ok(polls > before);
+    /* Session closed under the feed while still wanted (internet cut, local takeover could not reach the
+       bridge): reopened by itself once the bridge answers again. */
+    reachable = false;
+    link.connected = false;
+    link.emit('closed');
+    const openedBefore = opens;
+    await sleep(45);
+    assert.ok(opens > openedBefore);
+    assert.equal(live.status().source, null);
+    reachable = true;
+    await sleep(80);
+    assert.equal(link.connected, true);
+    assert.equal(live.status().source, 'polling');
     // Session closed (sign-out, failover): nothing more, and no reopening once stopped.
     live.stop();
     link.connected = false;

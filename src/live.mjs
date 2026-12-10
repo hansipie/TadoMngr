@@ -73,6 +73,9 @@ export class LiveFeed extends EventEmitter {
   #detach() {
     clearInterval(this.#poll); this.#poll = null;
     clearTimeout(this.#retry); this.#retry = null;
+    /* Still wanted (cloud mode): the session was closed under the feed, e.g. by an internet cut whose local
+       takeover then failed to reach the bridge. Reopen it later, as when it could not be opened at all. */
+    if (this.#wanted) this.#later(() => (this.#wanted && !this.link.connected ? this.start() : undefined));
     if (this.#source === null) return;
     this.#source = null;
     this.#changed();
