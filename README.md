@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/hansipie/TadoMngr/actions/workflows/test.yml"><img src="https://github.com/hansipie/TadoMngr/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
   <a href="https://github.com/hansipie/TadoMngr/actions/workflows/release.yml"><img src="https://github.com/hansipie/TadoMngr/actions/workflows/release.yml/badge.svg" alt="Packages"></a>
-  <a href="https://github.com/hansipie/TadoMngr/releases"><img src="https://img.shields.io/badge/version-1.2.1-019f8c" alt="Version 1.2.1"></a>
+  <a href="https://github.com/hansipie/TadoMngr/releases"><img src="https://img.shields.io/badge/version-1.3.0-019f8c" alt="Version 1.3.0"></a>
   <img src="https://img.shields.io/badge/Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-007d70" alt="Linux, Windows, macOS">
   <img src="https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white" alt="Electron 45">
   <img src="https://img.shields.io/badge/interface-English%20%C2%B7%20fran%C3%A7ais-2cc4ad" alt="Interface in English and French">
@@ -164,7 +164,7 @@ By default, the *Stay signed in on this computer* box is ticked: only the tado°
 
 ## Validation and limits
 
-- **110 offline regression tests pass**, including end-to-end scenarios against a simulated HomeKit bridge (outage, local takeover, schedule application, manual command, internet return, reconciliation; startup without internet or session; unreachable bridge), on classic/X requests, OAuth PKCE, refresh, errors and command safety. Local mode is covered by a real HomeKit pairing against a simulated bridge (`hap-nodejs`, on the local interface): read, write, single controller and pairing removal.
+- **153 offline regression tests pass**, including end-to-end scenarios against a simulated HomeKit bridge (outage, local takeover, schedule application, manual command, internet return, reconciliation; startup without internet or session; unreachable bridge), on classic/X requests, OAuth PKCE, refresh, errors and command safety. Local mode is covered by a real HomeKit pairing against a simulated bridge (`hap-nodejs`, on the local interface): read, write, single controller and pairing removal.
 - Smoke test passed in a real Electron window with sandbox, preload, IPC and CSP.
 - Linux x64 package built; npm audit with no known vulnerability at the time of checking.
 - **Validated on a real account**: sign-in and whole-home actions (checked in the official app). Reading schedules and *Blink* remain to be confirmed on real devices. Local mode was paired with a real V3+ bridge: room names, reading and setpoint validated; the schedule copy is not yet. Direct access to Hops and acceptance of the OAuth flow in Electron remain to be confirmed. This software is not an official client guaranteed by tado°.
