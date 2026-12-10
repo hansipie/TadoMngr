@@ -1,7 +1,8 @@
 import { parseRateLimit } from './quota.mjs';
 
 /* What Tado° Manager exchanges with the tado° cloud and with the bridge, for the "Communications" window.
-   Memory only: nothing is written to disk, and signing out clears it. Never any credential: headers are not recorded,
+   The list in memory is cleared on sign-out; finished exchanges are also handed to an optional `log` (CommLog: one file
+   per day, kept 30 days), which keeps them. Never any credential: headers are not recorded,
    sign-in exchanges and the account's profile keep their address only, pairing exchanges have no content, and
    sensitive fields are masked in the rest. */
 const KEEP = 500;
@@ -26,7 +27,7 @@ export class Traffic {
   #left = null;
   #limit = null;
   #since = 0;
-  constructor({ now = () => Date.now() } = {}) { this.now = now; }
+  constructor({ now = () => Date.now(), log = null } = {}) { this.now = now; this.log = log; }
 
   /* Records an exchange being sent; the returned function records its end, once: { ok, status, error, received }. */
   start(list, operation, { target = '', sent = null, incoming = false } = {}) {
@@ -38,6 +39,8 @@ export class Traffic {
     return ({ ok, status = null, error = null, received = null, quota = null }) => {
       if (entry.ok !== null) return;
       Object.assign(entry, { ok, status, error, quota, ms: this.now() - entry.at, received: content(received) });
+      // The file is a copy: a failure there never reaches the exchange.
+      try { this.log?.add({ ...entry }); } catch { /* ignored */ }
     };
   }
   // A cloud request. Only the API's own exchanges keep their content.

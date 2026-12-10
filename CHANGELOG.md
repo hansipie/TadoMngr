@@ -8,7 +8,7 @@ All notable changes to Tado° Manager are recorded here. The format follows [Kee
 
 - Temperature ranges: on a room's card, *Keep within ± X °C* keeps the room between two thresholds around the chosen temperature (± 0.5 °C by default, set per room in the settings). Heating starts at or below the lower threshold with the upper threshold as setpoint. At or above the upper threshold, the heat is not switched off: the setpoint drops to a safety value 0.5 °C below the lower threshold, so tado° still keeps the room warm if Tado° Manager stops or reads it late. Window detection, frost protection and *Away* apply; a manual command holds until the next phase, for 2 hours at most.
 - Cloud temperature ranges, for classic tado° and tado° X, without a bridge: readings every 15 to 30 minutes within the account quota, with commands that expire after 90 minutes and are renewed while needed. With a paired V3+ bridge reporting every configured room, ranges are checked every minute from the bridge temperatures. While tado° reports the home as away, rooms follow their tado° away setting.
-- *Communications* window (*Settings → Activity*): the exchanges with the bridge (HomeKit) and with tado°, with the daily quota each cloud exchange used and what is left. Kept in memory only, without credentials.
+- *Communications* window (*Settings → Activity*): the exchanges with the bridge (HomeKit) and with tado°, with the daily quota each cloud exchange used and what is left. Without credentials; also written to `comm-log/` (one JSONL file per day, kept 30 days).
 
 ### Changed
 

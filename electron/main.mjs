@@ -19,6 +19,7 @@ import { Journal } from '../src/journal.mjs';
 import { Failover } from '../src/failover.mjs';
 import { LocalPeriod, Monitor, PROBE_HOST, tlsProbe } from '../src/connectivity.mjs';
 import { Traffic } from '../src/traffic.mjs';
+import { CommLog } from '../src/comm-log.mjs';
 import { LocalHistory } from '../src/local-history.mjs';
 import { LiveFeed } from '../src/live.mjs';
 import { localDate, reportDate } from '../src/client.mjs';
@@ -1120,6 +1121,9 @@ await probeKeyring();
 await loadLanguage();
 // Before anything reads the data folder.
 if (!(await migrate())) { app.exit(0); return; }
+// The communications are also written to disk from here on (one file per day, 30 days kept); old files go now.
+traffic.log = new CommLog({ directory: path.join(app.getPath('userData'), 'comm-log') });
+void traffic.log.prune().catch(() => {});
 secureSession(session.defaultSession);
 nativeTheme.themeSource = await themeFile().load();
 // The window background (seen while resizing or loading) follows the theme, whatever changed it.
