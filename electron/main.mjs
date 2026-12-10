@@ -1113,7 +1113,15 @@ else app.on('second-instance', (_event, argv) => {
   if (!app.isReady()) return;
   if (argv.includes(DASHBOARD_FLAG)) showDashboard(); else showWindow();
 });
-app.on('before-quit', () => { quitting = true; cloudRanges?.stop(); });
+// The communications still waiting to be written go to disk first (2 s at most), then the quit goes on.
+let logWritten = false;
+app.on('before-quit', event => {
+  quitting = true; cloudRanges?.stop();
+  if (logWritten || !traffic.log) return;
+  event.preventDefault();
+  logWritten = true;
+  Promise.race([traffic.log.flush(), new Promise(resolve => setTimeout(resolve, 2000))]).finally(() => app.quit());
+});
 
 app.whenReady().then(async () => {
 await probeKeyring();

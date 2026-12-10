@@ -2,17 +2,23 @@ import { parseRateLimit } from './quota.mjs';
 
 /* What Tado° Manager exchanges with the tado° cloud and with the bridge, for the "Communications" window.
    The list in memory is cleared on sign-out; finished exchanges are also handed to an optional `log` (CommLog: one file
-   per day, kept 30 days), which keeps them. Never any credential: headers are not recorded,
+   per day, kept 30 days), which keeps them, without the home's address and position. Never any credential: headers are not recorded,
    sign-in exchanges and the account's profile keep their address only, pairing exchanges have no content, and
    sensitive fields are masked in the rest. */
 const KEEP = 500;
 const MAX_TEXT = 8000;
 const API_HOSTS = new Set(['my.tado.com', 'hops.tado.com']);
 const SENSITIVE = /token|secret|password|authkey|e-?mail|phone|username/i;
+/* Where the home is and who to contact (the home's own answer): shown in the window, but never written to disk, whole
+   objects included. */
+const PRIVATE = /^(address(Line\d*)?|geolocation|latitude|longitude|zipCode|city|street|contactDetails)$/i;
 
-function content(value) {
+function content(value, { onDisk = false } = {}) {
   if (value === null || value === undefined) return null;
-  const text = JSON.stringify(value, (key, v) => (SENSITIVE.test(key) && v !== null && typeof v !== 'object' ? '•••' : v), 2);
+  const text = JSON.stringify(value, (key, v) => {
+    if (onDisk && PRIVATE.test(key) && v !== null && v !== undefined) return '•••';
+    return SENSITIVE.test(key) && v !== null && typeof v !== 'object' ? '•••' : v;
+  }, 2);
   if (typeof text !== 'string') return null;
   return text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + '\n…' : text;
 }
@@ -33,6 +39,7 @@ export class Traffic {
   start(list, operation, { target = '', sent = null, incoming = false } = {}) {
     const entry = { id: ++this.#id, at: this.now(), channel: list === 'homekit' ? 'homekit' : 'cloud', operation, target, incoming,
       ok: null, status: null, error: null, ms: null, quota: null, sent: content(sent), received: null };
+    const sentOnDisk = () => content(sent, { onDisk: true });
     const entries = this.#lists[list];
     entries.push(entry);
     if (entries.length > KEEP) entries.shift();
@@ -40,7 +47,9 @@ export class Traffic {
       if (entry.ok !== null) return;
       Object.assign(entry, { ok, status, error, quota, ms: this.now() - entry.at, received: content(received) });
       // The file is a copy: a failure there never reaches the exchange.
-      try { this.log?.add({ ...entry }); } catch { /* ignored */ }
+      // The home's address and position are masked there as well.
+      try { if (this.log) this.log.add({ ...entry, sent: sentOnDisk(), received: content(received, { onDisk: true }) }); }
+      catch { /* ignored */ }
     };
   }
   // A cloud request. Only the API's own exchanges keep their content.

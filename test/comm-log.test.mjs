@@ -49,6 +49,28 @@ test('finished exchanges are written to one file per day, without any credential
   assert.equal((await readdir(dir)).length, 2);
 });
 
+test("the home's address and position are shown in the window but never written to disk", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'comm-log-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const home = { id: 42, name: 'Maison', address: { addressLine1: '12 rue Secrète', zipCode: '75000', city: 'Paris' },
+    geolocation: { latitude: 48.85, longitude: 2.35 }, contactDetails: { name: 'Camille', email: 'a@b.c' } };
+  const log = new CommLog({ directory });
+  const traffic = new Traffic({ log });
+  const transport = new Transport({ traffic, fetchImpl: async () => new Response(JSON.stringify(home)) });
+  await transport.send('https://my.tado.com/api/v2/homes/42');
+  await log.flush();
+
+  const [name] = await readdir(directory);
+  const [entry] = await lines(path.join(directory, name));
+  assert.deepEqual(JSON.parse(entry.received), { id: 42, name: 'Maison', address: '•••', geolocation: '•••', contactDetails: '•••' });
+  const text = await readFile(path.join(directory, name), 'utf8');
+  for (const value of ['Secrète', '75000', 'Paris', '48.85', 'Camille', 'a@b.c']) assert.equal(text.includes(value), false, value);
+  // The window still shows them (but never the e-mail).
+  const shown = JSON.parse(traffic.detail(traffic.list()[0].id).received);
+  assert.equal(shown.address.city, 'Paris');
+  assert.equal(shown.contactDetails.email, '•••');
+});
+
 test('files older than 30 days are deleted at start and when the day changes', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'comm-log-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
