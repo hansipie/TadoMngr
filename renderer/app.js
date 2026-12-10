@@ -1359,6 +1359,7 @@ function drawAutopilot(state) {
   $('ap-failover').checked = settings.failover;
   $('ap-enabled').checked = settings.enabled;
   $('ap-away').checked = settings.away; $('ap-window').checked = settings.openWindow;
+  $('ap-safety').checked = settings.safetySetpoint !== false;
   if (document.activeElement !== $('ap-away-celsius')) $('ap-away-celsius').value = String(settings.awayCelsius);
   // Away and open window apply whenever the autopilot may drive: chosen local mode or a cut with relay on.
   const usable = localMode ? state.driving : settings.failover;
@@ -1423,6 +1424,7 @@ $('ap-autostart').addEventListener('change', () => run(async () => {
 $('ap-failover').addEventListener('change', () => setAutopilot({ failover: $('ap-failover').checked }));
 $('ap-away').addEventListener('change', () => setAutopilot({ away: $('ap-away').checked }));
 $('ap-window').addEventListener('change', () => setAutopilot({ openWindow: $('ap-window').checked }));
+$('ap-safety').addEventListener('change', () => setAutopilot({ safetySetpoint: $('ap-safety').checked }));
 $('ap-away-celsius').addEventListener('change', () => {
   if ($('ap-away-celsius').reportValidity()) setAutopilot({ awayCelsius: $('ap-away-celsius').valueAsNumber });
 });

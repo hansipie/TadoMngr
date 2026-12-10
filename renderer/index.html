@@ -129,7 +129,8 @@
       </div>
       <div class="legend" aria-label="Légende" data-i18n-attr="aria-label:legend.label">
         <span><svg width="22" height="10" aria-hidden="true"><line x1="1" y1="5" x2="21" y2="5" stroke="#257de0" stroke-width="2"/></svg><span data-i18n="legend.measured">Température mesurée</span></span>
-        <span><svg width="22" height="10" aria-hidden="true"><line x1="1" y1="5" x2="21" y2="5" stroke="#f47230" stroke-width="2" stroke-dasharray="5 3"/></svg><span data-i18n="legend.target">Consigne</span></span>
+        <span><svg width="22" height="10" aria-hidden="true"><line x1="1" y1="5" x2="21" y2="5" stroke="#f47230" stroke-width="2" stroke-dasharray="5 3"/></svg><span data-i18n="legend.target">Consigne envoyée</span></span>
+        <span><svg width="22" height="10" aria-hidden="true"><rect x="1" y="1" width="20" height="8" fill="#2f9e44" fill-opacity=".16" stroke="#2f9e44" stroke-opacity=".6"/></svg><span data-i18n="legend.range">Seuils</span></span>
         <span><svg width="22" height="10" aria-hidden="true"><line x1="1" y1="5" x2="21" y2="5" stroke="#00b894" stroke-width="2"/></svg><span data-i18n="legend.humidity">Humidité</span></span>
         <span><span data-i18n="legend.demand">Demande de chauffe</span>
           <svg width="66" height="10" aria-hidden="true"><rect x="0" y="1" width="20" height="8" rx="2" fill="#f47230" fill-opacity=".3"/><rect x="23" y="1" width="20" height="8" rx="2" fill="#f47230" fill-opacity=".6"/><rect x="46" y="1" width="20" height="8" rx="2" fill="#f47230"/></svg>
@@ -178,6 +179,8 @@
         <fieldset id="ap-ranges" hidden>
           <legend data-i18n="ap.ranges">Maintenir entre deux seuils</legend>
           <p class="hint" data-i18n="ap.rangesHint">Le chauffage démarre au seuil bas et se coupe au seuil haut.</p>
+          <label><input type="checkbox" id="ap-safety"> <span data-i18n="ap.safety">Au seuil haut, garder une consigne de sécurité au lieu de couper le chauffage</span></label>
+          <p class="hint" data-i18n="ap.safetyHint">La consigne descend à 0,5 °C sous le seuil bas : tado° garde la pièce au chaud si Tado° Manager s’arrête.</p>
           <p class="hint" id="ap-range-cloud-hint" data-i18n="ap.range.cloudHint" hidden></p>
           <div id="ap-range-rooms"></div>
         </fieldset>

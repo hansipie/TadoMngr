@@ -56,9 +56,10 @@ export function summary({ reading, live = null, mode = null, outage = false, sta
    local: the day reports of the history Tado° Manager records from the bridge (one per day the window covers,
    oldest first). cloud: tado°'s day reports of the same days, when they were read (see gaps).
    The recorded history comes first; the cloud reports only fill the times the bridge did not record.
-   source: 'bridge', 'cloud', or 'mixed' when the cloud filled gaps in the recorded history. */
+   source: 'bridge', 'cloud', or 'mixed' when the cloud filled gaps in the recorded history.
+   ranges: the thresholds recorded by the pilots ({ roomId: [{ from, to, min, max }] } per day), cut the same way. */
 export const CURVE_HOURS = 12;
-export function curves({ rooms, local = [], cloud = [], from, to }) {
+export function curves({ rooms, local = [], cloud = [], ranges = [], from, to }) {
   const result = new Map();
   for (const room of rooms) {
     const days = local.map(day => day?.find(r => r.id === room.id)).filter(Boolean);
@@ -77,6 +78,11 @@ export function curves({ rooms, local = [], cloud = [], from, to }) {
           source: curve.source ? 'mixed' : 'cloud' };
       }
     }
+    const held = ranges.flatMap(day => (Array.isArray(day?.[room.id]) ? day[room.id] : []))
+      .filter(i => i.to > from && i.from < to && Number.isFinite(i.min) && Number.isFinite(i.max))
+      .map(i => ({ from: Math.max(i.from, from), to: Math.min(i.to, to), min: i.min, max: i.max }))
+      .sort((a, b) => a.from - b.from);
+    if (held.length) curve.ranges = held;
     if (curve.temperature.length || curve.heat.length) result.set(room.id, curve);
   }
   return result;

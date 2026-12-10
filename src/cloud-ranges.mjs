@@ -22,11 +22,12 @@ export class CloudRanges {
   #presence = new Map();
   #presenceChanged = false;
 
-  constructor({ client, quota, settings, journal, connected, homeIds, bridge = () => null, now = Date.now }) {
+  constructor({ client, quota, settings, journal, rangeHistory, connected, homeIds, bridge = () => null, now = Date.now }) {
     // bridge(home): the live feed's { source, updatedAt, rooms }, without any request.
     Object.assign(this, { client, quota, connected, homeIds, bridge, now });
     const cloud = this;
-    this.pilot = new Autopilot({ settings, journal, now, local: {
+    // A recorded range stands until two slow passes have gone by: the band stops if the cloud pilot stops.
+    this.pilot = new Autopilot({ settings, journal, now, rangeHistory, rangeHoldMs: 2 * LOW_QUOTA_INTERVAL, local: {
       get connected() { return cloud.connected(); },
       homes: () => this.#homes(),
       snapshot: (home, generation) => this.#snapshot(home, generation),

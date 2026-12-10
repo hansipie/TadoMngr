@@ -3,7 +3,7 @@
 // SVG_NS comes from app.js, loaded first: the page's scripts share one global scope, a second declaration would stop this one.
 // Series colours read on both themes. Neutral parts (grid, axis, cursor, background) carry a class instead: the
 // style sheet colours them per theme (a CSS rule wins over the SVG attribute).
-const COLORS = { temperature: '#257de0', target: '#f47230', humidity: '#00b894', heat: '#f47230',
+const COLORS = { temperature: '#257de0', target: '#f47230', humidity: '#00b894', heat: '#f47230', range: '#2f9e44',
   grid: '#e3eaea', axis: '#8a9b9c', text: '#4d6163' };
 const HEAT_OPACITY = [0, 0.3, 0.6, 1];
 const heatName = level => t('history.level.' + level);
@@ -59,7 +59,7 @@ function icon(parent, name, cx, cy) {
 const weatherEmoji = { sun: '☀️', partly: '⛅', cloud: '☁️', rain: '🌧️', snow: '❄️', sleet: '🌨️', storm: '⛈️',
   fog: '🌫️', moon: '🌙', moonCloud: '☁️' };
 const GAP_MS = 60 * 60 * 1000; // a line is broken when the probe skipped more than an hour
-const MARGIN = { left: 46, right: 92, top: 12, bottom: 24 };
+const MARGIN = { left: 46, right: 112, top: 12, bottom: 24 };
 let historyData = null, historyDay = null, hoverCharts = [], resizeTimer = null;
 let historyRollover = false;
 
@@ -89,6 +89,23 @@ function pointAt(points, t) {
   return best ? best[1] : undefined;
 }
 const intervalAt = (intervals, t) => intervals.find(i => i.from <= t && t < i.to);
+/* The parts of `intervals` outside and inside the periods of `cover` (both sorted lists of { from, to }): a setpoint
+   sent under a range is drawn fainter, the range's band telling what the room is kept within. */
+function splitBy(intervals, cover) {
+  const outside = [], inside = [];
+  for (const i of intervals) {
+    let at = i.from;
+    for (const c of cover) {
+      if (c.to <= at || c.from >= i.to) continue;
+      if (c.from > at) outside.push({ ...i, from: at, to: c.from });
+      inside.push({ ...i, from: Math.max(at, c.from), to: Math.min(i.to, c.to) });
+      at = Math.min(i.to, c.to);
+    }
+    if (at < i.to) outside.push({ ...i, from: at, to: i.to });
+  }
+  return [outside, inside];
+}
+const rangeText = band => t('history.range', { min: fmt(band.min), max: fmt(band.max) });
 
 function linePath(points, x, y) {
   let d = '', prev = null;
@@ -120,8 +137,10 @@ function hourTicks(x0, x1, every = 3) {
   return ticks;
 }
 
-/* One plot: shared x-domain, single y-axis, direct labels in the right margin, crosshair. */
-function plot(parent, { width, height, x0, x1, y0, y1, yStep, unit, series, label, shade = [] }) {
+/* One plot: shared x-domain, single y-axis, direct labels in the right margin, crosshair.
+   bands: the temperature ranges in force ({ from, to, min, max }), drawn under the series; a step series with
+   `faintUnder` is drawn fainter over them. */
+function plot(parent, { width, height, x0, x1, y0, y1, yStep, unit, series, label, shade = [], bands = [], bandName = '' }) {
   const svg = el('svg', { width, height, role: 'img', 'aria-label': label, class: 'plot' }, parent);
   const pw = width - MARGIN.left - MARGIN.right, ph = height - MARGIN.top - MARGIN.bottom;
   const x = t => MARGIN.left + ((t - x0) / (x1 - x0)) * pw;
@@ -148,11 +167,27 @@ function plot(parent, { width, height, x0, x1, y0, y1, yStep, unit, series, labe
       .append(Object.assign(el('title'), { textContent: t('history.disconnected', { from: clock(s.from), to: clock(s.to) }) }));
   }
   const labels = [];
+  for (const b of bands) {
+    const a = Math.max(x(b.from), MARGIN.left), e = Math.min(x(b.to), MARGIN.left + pw);
+    if (e - a < 0.5) continue;
+    const g = el('g', { class: 'range-band' }, svg);
+    el('rect', { x: a, y: y(b.max), width: e - a, height: Math.max(y(b.min) - y(b.max), 1), fill: COLORS.range, 'fill-opacity': 0.14 }, g);
+    for (const v of [b.min, b.max]) el('line', { x1: a, x2: e, y1: y(v), y2: y(v), stroke: COLORS.range, 'stroke-width': 1, 'stroke-opacity': 0.6 }, g);
+    g.append(Object.assign(el('title'), { textContent: t('history.rangeBand',
+      { min: fmt(b.min), max: fmt(b.max), from: clock(b.from), to: clock(b.to) }) }));
+  }
+  const lastBand = bands.at(-1);
+  if (lastBand && bandName) labels.push({ y: y((lastBand.min + lastBand.max) / 2), text: bandName, color: COLORS.range, faint: true });
   for (const s of series) {
-    const d = s.kind === 'step' ? stepPath(s.data, x, y) : linePath(s.data, x, y);
-    if (!d) continue;
-    el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round',
-      'clip-path': `url(#${clip})`, ...(s.dash ? { 'stroke-dasharray': s.dash } : {}) }, svg);
+    const parts = s.kind === 'step' && s.faintUnder?.length ? splitBy(s.data, s.faintUnder) : [s.data, []];
+    const draw = (data, opacity) => {
+      const d = s.kind === 'step' ? stepPath(data, x, y) : linePath(data, x, y);
+      if (d) el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round',
+        'clip-path': `url(#${clip})`, ...(s.dash ? { 'stroke-dasharray': s.dash } : {}), ...(opacity < 1 ? { 'stroke-opacity': opacity } : {}) }, svg);
+      return !!d;
+    };
+    const drawn = draw(parts[0], 1) + draw(parts[1], 0.4);
+    if (!drawn) continue;
     const last = s.kind === 'step' ? [...s.data].reverse().find(i => i.value !== null)?.value : s.data.at(-1)?.[1];
     if (Number.isFinite(last)) labels.push({ y: y(last), text: s.name, color: s.color });
   }
@@ -160,7 +195,7 @@ function plot(parent, { width, height, x0, x1, y0, y1, yStep, unit, series, labe
   labels.sort((a, b) => a.y - b.y);
   for (let i = 1; i < labels.length; i++) labels[i].y = Math.max(labels[i].y, labels[i - 1].y + 14);
   for (const l of labels) {
-    el('circle', { cx: MARGIN.left + pw + 10, cy: l.y, r: 3.5, fill: l.color }, svg);
+    el('circle', { cx: MARGIN.left + pw + 10, cy: l.y, r: 3.5, fill: l.color, ...(l.faint ? { 'fill-opacity': 0.4 } : {}) }, svg);
     el('text', { x: MARGIN.left + pw + 18, y: l.y + 4, class: 'direct' }, svg).textContent = l.text;
   }
   const cursor = el('line', { y1: MARGIN.top, y2: MARGIN.top + ph, stroke: COLORS.axis, 'stroke-width': 1, visibility: 'hidden', class: 'axis' }, svg);
@@ -299,12 +334,16 @@ function table(room, x0, x1) {
   details.append(node('summary', t('history.table')));
   const grid = node('table');
   const head = node('tr');
-  for (const h of ['time', 'temperature', 'target', 'humidity', 'heat', 'state', 'outside']) head.append(node('th', t('history.col.' + h)));
+  const ranges = room.ranges ?? [];
+  const cols = ['time', 'temperature', ...(ranges.length ? ['range'] : []), 'target', 'humidity', 'heat', 'state', 'outside'];
+  for (const h of cols) head.append(node('th', t('history.col.' + h)));
   grid.append(head);
   for (let at = x0; at < x1; at += 3600000) {
     const tr = node('tr'), temp = pointAt(room.temperature, at), hum = pointAt(room.humidity, at);
     const target = intervalAt(room.target, at), heat = intervalAt(room.heat, at);
+    const band = intervalAt(ranges, at);
     tr.append(node('td', clock(at)), node('td', Number.isFinite(temp) ? fmt(temp) + ' °C' : '—'),
+      ...(ranges.length ? [node('td', band ? `${fmt(band.min)}–${fmt(band.max)} °C` : '—')] : []),
       node('td', !target ? '—' : target.value === null ? 'OFF' : fmt(target.value) + ' °C'),
       node('td', Number.isFinite(hum) ? fmt(hum, 0) + ' %' : '—'), node('td', heat ? heatName(heat.value) : '—'),
       node('td', stateName(stateAt(room, at)) ?? '—'), node('td', weatherText(intervalAt(room.weather.condition, at))));
@@ -330,7 +369,8 @@ function drawHistory() {
   $('history-day-note').textContent = hours === 24 ? ''
     : t('history.dst', { hours });
   // Shared y-scales across rooms so the cards compare at a glance.
-  const tValues = ok.flatMap(r => [...r.temperature.map(p => p[1]), ...r.target.filter(i => i.value !== null).map(i => i.value)]);
+  const tValues = ok.flatMap(r => [...r.temperature.map(p => p[1]), ...r.target.filter(i => i.value !== null).map(i => i.value),
+    ...(r.ranges ?? []).flatMap(b => [b.min, b.max])]);
   const tStep = tValues.length && Math.max(...tValues) - Math.min(...tValues) > 8 ? 2 : 1;
   const [t0, t1] = domain(tValues, 4, tStep);
   const [h0, h1] = domain(ok.flatMap(r => r.humidity.map(p => p[1])), 20, 10);
@@ -363,9 +403,10 @@ function drawHistory() {
     hoverCharts.push(at => {
       if (at === null) { readout.textContent = t('history.hover'); return; }
       const temp = pointAt(room.temperature, at), hum = pointAt(room.humidity, at);
-      const target = intervalAt(room.target, at), heat = intervalAt(room.heat, at);
+      const target = intervalAt(room.target, at), heat = intervalAt(room.heat, at), band = intervalAt(room.ranges ?? [], at);
       readout.textContent = [clock(at),
         t('history.measured', { value: Number.isFinite(temp) ? fmt(temp) + ' °C' : '—' }),
+        band ? rangeText(band) : null,
         t('history.target', { value: !target ? '—' : target.value === null ? 'OFF' : fmt(target.value) + ' °C' }),
         t('history.humidity', { value: Number.isFinite(hum) ? fmt(hum, 0) + ' %' : '—' }),
         t('history.heat', { value: heat ? heatName(heat.value) : '—' }),
@@ -373,8 +414,8 @@ function drawHistory() {
     });
     const gaps = offline(room);
     plot(card, { width, height: 200, x0, x1, y0: t0, y1: t1, yStep: tStep, unit: '°', label: t('history.temperatureOf', { name: room.name }),
-      shade: gaps, series: [
-        { name: t('history.series.target'), color: COLORS.target, kind: 'step', dash: '6 4', data: room.target },
+      shade: gaps, bands: room.ranges ?? [], bandName: t('history.series.range'), series: [
+        { name: t('history.series.target'), color: COLORS.target, kind: 'step', dash: '6 4', data: room.target, faintUnder: room.ranges ?? [] },
         { name: t('history.series.measured'), color: COLORS.temperature, kind: 'line', data: room.temperature },
       ] });
     strip(card, { width, x0, x1, label: t('history.strip.heat'), blocks: heatBlocks(room) });
@@ -430,6 +471,16 @@ function extendStep(intervals, at, value) {
   intervals.push({ from: last && at - last.to <= LIVE_JOIN_MS ? last.to : at, to: at, value });
   return true;
 }
+function extendBand(bands, at, { min, max }) {
+  const last = bands.at(-1);
+  if (last && last.min === min && last.max === max && at - last.to <= LIVE_JOIN_MS) {
+    if (at <= last.to) return false;
+    last.to = at;
+    return true;
+  }
+  bands.push({ from: at, to: at, min, max });
+  return true;
+}
 function liveHistory(patches, at = Date.now()) {
   if (!historyData || historyDay !== isoDay(new Date(at))) return;
   let changed = false;
@@ -440,6 +491,9 @@ function liveHistory(patches, at = Date.now()) {
     changed = addPoint(room.humidity, at, patch.humidity) || changed;
     const target = patch.power === 'OFF' ? null : Number.isFinite(patch.target) ? patch.target : undefined;
     if (target !== undefined) changed = extendStep(room.target, at, target) || changed;
+    // The range in force (renderer/app.js) carries on the recorded band, which the main process writes every 5 minutes.
+    const held = heldRange({ id: patch.id });
+    if (held && held.phase !== 'waiting') changed = extendBand(room.ranges ??= [], at, held) || changed;
     if (typeof patch.heating === 'boolean') {
       // HomeKit only says whether the room heats: an ongoing tado° level is kept, otherwise a middle one.
       const level = room.heat.at(-1)?.value;

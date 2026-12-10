@@ -250,6 +250,31 @@ test('past the upper threshold a range sets a safety setpoint below the lower on
   assert.equal(q.autopilot.status().rangeStates['42:1'], 'idle');
 });
 
+test('each pass records the ranges applied, and their end', async t => {
+  const p = await pilot([room({ current: 20, program: null })], {});
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  const records = [];
+  p.autopilot.rangeHistory = { record: async (...args) => { records.push(args); } };
+  await p.autopilot.updateRange(42, p.rooms[0], { min: 19, max: 21 });
+  await p.autopilot.tick();
+  await p.autopilot.updateRange(42, p.rooms[0], null);
+  p.advance(MIN);
+  await p.autopilot.tick();
+  assert.deepEqual(records.map(([home, ranges, , hold]) => [home, ranges, hold]),
+    [[42, { 1: { min: 19, max: 21 } }, 5 * MIN], [42, {}, 5 * MIN]]);
+});
+
+test('without the safety setpoint option, past the upper threshold a range switches the heat off', async t => {
+  assert.equal(validSettings({}).safetySetpoint, true, 'on by default');
+  assert.equal(validSettings({ safetySetpoint: false }).safetySetpoint, false);
+  const p = await pilot([room({ current: 21.2, power: 'ON', target: 21, program: null })], { safetySetpoint: false });
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  await p.autopilot.updateRange(42, p.rooms[0], { min: 19, max: 21 });
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, [[1, 'OFF', null]]);
+  assert.equal(p.autopilot.status().rangeStates['42:1'], 'idle');
+});
+
 test('a range follows the delta of its room around the temperature of the card', async t => {
   const p = await pilot([room({ current: 20, target: 21, program: null })], {});
   t.after(() => rm(p.dir, { recursive: true, force: true }));

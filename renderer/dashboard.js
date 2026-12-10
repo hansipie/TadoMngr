@@ -32,7 +32,9 @@ function svg(tag, attrs, parent) {
 }
 const hour = ms => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 function chart(curve, span, name) {
-  const values = [...curve.temperature.map(p => p[1]), ...curve.target.map(i => i.value).filter(Number.isFinite)];
+  const ranges = curve.ranges ?? [];
+  const values = [...curve.temperature.map(p => p[1]), ...curve.target.map(i => i.value).filter(Number.isFinite),
+    ...ranges.flatMap(b => [b.min, b.max])];
   let lo = values.length ? Math.min(...values) : 18, hi = values.length ? Math.max(...values) : 22;
   if (hi - lo < 2) { const mid = (hi + lo) / 2; lo = mid - 1; hi = mid + 1; }
   lo = Math.floor(lo); hi = Math.ceil(hi);
@@ -42,7 +44,8 @@ function chart(curve, span, name) {
   const temps = curve.temperature.map(p => p[1]);
   const label = t('dash.chart', { name, source: t('dash.source.' + curve.source),
     ...(temps.length ? { min: celsius(Math.min(...temps)), max: celsius(Math.max(...temps)) } : {}),
-    minutes: Math.round(curve.heat.reduce((s, i) => s + i.to - i.from, 0) / 60000) });
+    minutes: Math.round(curve.heat.reduce((s, i) => s + i.to - i.from, 0) / 60000),
+    ...(ranges.length ? { range: `${celsius(ranges.at(-1).min)}–${celsius(ranges.at(-1).max)}` } : {}) });
   const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'dash-chart', role: 'img', 'aria-label': label });
   for (const i of curve.heat) {
     const band = svg('rect', { x: x(i.from), y: TOP, width: Math.max(x(i.to) - x(i.from), 1), height: ph, class: `heat level-${Math.min(i.value, 3)}` }, root);
@@ -63,9 +66,28 @@ function chart(curve, span, name) {
     svg('text', { x: x(t), y: H - 3, 'text-anchor': 'middle', class: 'tick' }, root).textContent =
       d.getMinutes() ? `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}` : `${d.getHours()}h`;
   }
-  let target = '';
-  for (const i of curve.target) if (Number.isFinite(i.value)) target += `M${x(i.from).toFixed(1)} ${y(i.value).toFixed(1)}H${x(i.to).toFixed(1)}`;
-  if (target) svg('path', { d: target, class: 'target' }, root);
+  // The thresholds in force: a band, under the setpoint sent, which is drawn fainter where a range drives it.
+  for (const b of ranges) {
+    const g = svg('g', { class: 'range' }, root);
+    svg('rect', { x: x(b.from), y: y(b.max), width: Math.max(x(b.to) - x(b.from), 1), height: Math.max(y(b.min) - y(b.max), 1) }, g);
+    for (const v of [b.min, b.max]) svg('line', { x1: x(b.from), x2: x(b.to), y1: y(v), y2: y(v) }, g);
+    svg('title', {}, g).textContent = t('dash.rangeBand', { min: setpoint(b.min).replace(' °C', ''), max: setpoint(b.max).replace(' °C', ''),
+      from: hour(b.from), to: hour(b.to) });
+  }
+  const paths = { target: '', 'target faint': '' };
+  for (const i of curve.target) {
+    if (!Number.isFinite(i.value)) continue;
+    let at = i.from;
+    const piece = (from, to, faint) => { if (to > from) paths[faint ? 'target faint' : 'target'] += `M${x(from).toFixed(1)} ${y(i.value).toFixed(1)}H${x(to).toFixed(1)}`; };
+    for (const b of ranges) {
+      if (b.to <= at || b.from >= i.to) continue;
+      piece(at, b.from, false);
+      piece(Math.max(at, b.from), Math.min(i.to, b.to), true);
+      at = Math.min(i.to, b.to);
+    }
+    piece(at, i.to, false);
+  }
+  for (const [cls, d] of Object.entries(paths)) if (d) svg('path', { d, class: cls }, root);
   let line = '', prev = null;
   for (const [t, v] of curve.temperature) {
     line += (prev === null || t - prev > GAP_MS ? 'M' : 'L') + x(t).toFixed(1) + ' ' + y(v).toFixed(1);
@@ -125,6 +147,7 @@ function drawSummary(s) {
   // The legend says where the curves come from; without any, how they come.
   const drawn = s.rooms.filter(r => r.curve);
   $('dash-legend').hidden = !drawn.length;
+  $('dash-legend-range').hidden = !drawn.some(r => r.curve.ranges?.length);
   const notes = [];
   if (!drawn.length) notes.push(t('dash.noCurve'));
   else {

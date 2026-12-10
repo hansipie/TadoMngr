@@ -7,15 +7,16 @@ import { ProtocolError } from './transport.mjs';
    or keeps selected rooms within their temperature ranges. Window detection can pause either mode,
    with frost protection when the decision would leave the heat off. Away caps the setpoints of both modes;
    when a cloud reading says the home is away, the range hands the room back to tado° instead.
-   Past the upper threshold, a range does not switch the heat off: it sets a safety setpoint half a degree below
-   the lower threshold, so tado° still holds the room if Tado° Manager stops or reads it late.
+   Past the upper threshold, a range switches the heat off or, with the safety setpoint option (on by default),
+   sets a setpoint half a degree below the lower threshold, so tado° still holds the room if Tado° Manager stops
+   or reads it late.
    A manual change lasts until the next block or heating phase, respectively, and at most 2 hours under a range:
    the manual setting itself can keep the room from ever reaching the other threshold.
    A failed write is not replayed blindly: the state is read again at the next pass and the setting is sent
    again only if the room still differs, at most every 5 minutes. */
 
 // enabled: run copied programmes in local mode. failover: take over when internet is cut.
-export const DEFAULTS = Object.freeze({ enabled: false, failover: false, away: false, awayCelsius: 16, openWindow: false,
+export const DEFAULTS = Object.freeze({ enabled: false, failover: false, away: false, awayCelsius: 16, openWindow: false, safetySetpoint: true,
   ranges: Object.freeze({}), deltas: Object.freeze({}) });
 // A range is set as a temperature (the room's card) plus or minus a delta (the settings, per room).
 export const DEFAULT_DELTA = 0.5;
@@ -64,6 +65,7 @@ export function validSettings(value) {
   const deltas = Object.fromEntries(Object.entries(v.deltas ?? {})
     .filter(([key, delta]) => /^\d+:\d+$/.test(key) && validDelta(delta)));
   return { enabled: v.enabled === true, failover: v.failover === true, away: v.away === true, openWindow: v.openWindow === true,
+    safetySetpoint: v.safetySetpoint !== false,
     ranges, deltas,
     awayCelsius: Number.isFinite(v.awayCelsius) && v.awayCelsius >= 5 && v.awayCelsius <= 20
       ? Math.round(v.awayCelsius * 2) / 2 : DEFAULTS.awayCelsius };
@@ -122,8 +124,9 @@ export class Autopilot {
   #readings = new Map();
   #windows = new Map();
   #status = { lastRun: null, error: null, actions: 0 };
-  constructor({ local, journal, history, settings, now = () => Date.now(), intervalMs = 60000 }) {
-    Object.assign(this, { local, journal, history, settingsFile: settings, now, intervalMs });
+  // rangeHistory: where the thresholds applied at each pass are recorded; rangeHoldMs: how long such a record stands.
+  constructor({ local, journal, history, rangeHistory, rangeHoldMs = 5 * 60000, settings, now = () => Date.now(), intervalMs = 60000 }) {
+    Object.assign(this, { local, journal, history, rangeHistory, rangeHoldMs, settingsFile: settings, now, intervalMs });
     this.settings = { ...DEFAULTS };
     // Set by the main process while internet is cut: the programmes are applied even if `enabled` is off.
     this.outage = false;
@@ -138,6 +141,7 @@ export class Autopilot {
     await this.load();
     if (this.#timer) return;
     await this.history?.prune(this.now()).catch(() => {});
+    await this.rangeHistory?.prune(this.now()).catch(() => {});
     if (generation !== this.#generation || this.#timer) return;
     this.#timer = setInterval(() => { void this.tick(); }, this.intervalMs);
     this.#timer.unref?.();
@@ -245,14 +249,14 @@ export class Autopilot {
       for (const home of await this.local.homes()) {
         if (!active()) return;
         const rooms = await this.local.snapshot(home.id, home.generation ?? 'CLASSIC');
-        const flags = {};
+        const flags = {}, applied = {};
         for (const room of rooms) {
           if (!active()) return;
           const key = roomKey(home.id, room.id);
           const configured = this.settings.ranges[key];
           const range = configured && (!this.outage || this.settings.failover)
             && (!configured.serial || configured.serial === room.devices?.[0]?.serial) ? configured : null;
-          if (range) seenRanges.add(key);
+          if (range) { seenRanges.add(key); applied[room.id] = { min: range.min, max: range.max }; }
           const drive = !!range || this.programmes;
           const windowOpen = drive && this.#window(key, room, now);
           flags[room.id] = { away: drive && this.settings.away, window: windowOpen };
@@ -260,6 +264,7 @@ export class Autopilot {
         }
         if (!active()) return;
         await this.history?.record(home.id, rooms, flags, now).catch(() => {});
+        await this.rangeHistory?.record(home.id, applied, now, this.rangeHoldMs).catch(() => {});
       }
       if (active()) {
         for (const [key, state] of this.#rooms) {
@@ -309,8 +314,10 @@ export class Autopilot {
       if (state.manualPhase !== phase || now >= state.manualUntil) state.manualPhase = null;
       if (room.away === true) { await this.#release(homeId, room, key, state, active); return; }
       const { away, awayCelsius } = this.settings;
-      rangeWant = { power: 'ON', reason: away ? 'absence' : 'seuils',
-        celsius: phase === 'OFF' ? safetyCelsius(range, room.scale, { away, awayCelsius }) : away ? Math.min(range.max, awayCelsius) : range.max };
+      const reason = away ? 'absence' : 'seuils';
+      rangeWant = phase === 'ON' ? { power: 'ON', reason, celsius: away ? Math.min(range.max, awayCelsius) : range.max }
+        : this.settings.safetySetpoint ? { power: 'ON', reason, celsius: safetyCelsius(range, room.scale, { away, awayCelsius }) }
+          : { power: 'OFF', reason, celsius: null };
     }
     const manual = range && !!state.manualPhase;
     const manualNeedsFrost = manual && room.power === 'OFF' && room.current < FROST.below;

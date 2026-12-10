@@ -21,6 +21,7 @@ import { LocalPeriod, Monitor, PROBE_HOST, tlsProbe } from '../src/connectivity.
 import { Traffic } from '../src/traffic.mjs';
 import { CommLog } from '../src/comm-log.mjs';
 import { LocalHistory } from '../src/local-history.mjs';
+import { RangeHistory } from '../src/range-history.mjs';
 import { LiveFeed } from '../src/live.mjs';
 import { localDate, reportDate } from '../src/client.mjs';
 import { Autostart, HIDDEN_FLAG, trayBitmap } from '../src/background.mjs';
@@ -43,7 +44,7 @@ const auth = new Auth(transport);
 const client = new TadoClient(auth, transport);
 let mainWindow, loginWindow, loginActive = false, busy = false;
 // 'cloud' after a tado° login, 'local' when driving the bridge over HomeKit, null when signed out.
-let store = null, local = null, journal = null, autopilot = null, localHistory = null, live = null;
+let store = null, local = null, journal = null, autopilot = null, localHistory = null, rangeHistory = null, live = null;
 let cloudRanges = null, cloudJournal = null;
 // Internet watch and current local period (for reconciliation).
 let monitor = null, period = null, switching = false;
@@ -129,10 +130,11 @@ function pairing() {
   local ??= new LocalClient({ link, store });
   journal ??= new Journal({ file: path.join(data, 'local-journal.jsonl') });
   localHistory ??= new LocalHistory({ directory: path.join(data, 'local-history') });
-  autopilot ??= new Autopilot({ local, journal, history: localHistory,
+  rangeHistory ??= new RangeHistory({ directory: path.join(data, 'range-history') });
+  autopilot ??= new Autopilot({ local, journal, history: localHistory, rangeHistory,
     settings: new SettingsFile({ file: path.join(data, 'local-autopilot.json') }) });
   cloudJournal ??= new Journal({ file: path.join(data, 'cloud-range-journal.jsonl') });
-  cloudRanges ??= new CloudRanges({ client, quota, journal: cloudJournal,
+  cloudRanges ??= new CloudRanges({ client, quota, journal: cloudJournal, rangeHistory,
     settings: new SettingsFile({ file: path.join(data, 'cloud-ranges.json') }),
     connected: () => !quitting && failover.mode === 'cloud' && auth.connected,
     homeIds: () => auth.homeIds(), bridge: home => liveRooms(home) });
@@ -278,6 +280,16 @@ async function fetchReports(homeId, generation, dates) {
   } finally { busy = false; quota.end(); }
   if (read) dashboardChanged();
 }
+/* The thresholds recorded for a day, added to each room of a day's history (tado°'s report or the local one) as
+   `ranges`. Kept out of the cached reports: they come from Tado° Manager's own record. */
+async function rangeDays(homeId, days) {
+  try { pairing(); return await Promise.all(days.map(day => rangeHistory.day(homeId, day))); } catch { return days.map(() => ({})); }
+}
+async function withRanges(homeId, date, rooms) {
+  if (!Array.isArray(rooms)) return rooms;
+  const [ranges] = await rangeDays(homeId, [date]);
+  return rooms.map(room => ({ ...room, ranges: ranges[room.id] ?? [] }));
+}
 // The files are read again at most once a minute, or when the reading or a report changes.
 async function dashboardCurves() {
   const kept = shownDays().map(date => `${date}@${reportOf(date)?.at ?? ''}`).join(',');
@@ -290,7 +302,8 @@ async function dashboardCurves() {
   try { pairing(); local = await Promise.all(days.map(day => localHistory.day(reading.homeId, day, reading.rooms))); }
   catch { /* no recorded history */ }
   const cloud = days.map(date => reportOf(date)?.rooms ?? []);
-  const curveMap = curves({ rooms: reading.rooms, local, cloud, from, to });
+  const ranges = await rangeDays(reading.homeId, days);
+  const curveMap = curves({ rooms: reading.rooms, local, cloud, ranges, from, to });
   const value = { curveMap, span: curveSpan(curveMap, { from, to }) };
   drawnCache = { key, at: to, value };
   // tado° has a report for the heating rooms only.
@@ -847,7 +860,7 @@ function validCommand([home, generation, room, command]) {
 async function autopilotSet(patch) {
   pairing();
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)
-    || Object.keys(patch).some(k => !['enabled', 'failover', 'away', 'awayCelsius', 'openWindow'].includes(k))) {
+    || Object.keys(patch).some(k => !['enabled', 'failover', 'away', 'awayCelsius', 'openWindow', 'safetySetpoint'].includes(k))) {
     throw new ProtocolError('INVALID_PARAMETER');
   }
   // "enabled" drives the bridge right now: only meaningful in local mode.
@@ -867,6 +880,8 @@ async function autopilotSet(patch) {
     if (result.response !== 1) return { cancelled: true, ...autopilot.status() };
   }
   const settings = await autopilot.update(patch);
+  // Ranges are also driven by the cloud pilot, whose settings live in their own file.
+  if ('safetySetpoint' in patch) await cloudRanges.pilot.update({ safetySetpoint: settings.safetySetpoint });
   // The change takes effect right away rather than at the next minute.
   if (failover.mode === 'local') await autopilot.tick({ refresh: true });
   return { ...autopilot.status(), settings };
@@ -1143,10 +1158,13 @@ ipcMain.handle('tadomngr', async (event, action, ...args) => {
     || event.senderFrame !== mainWindow.webContents.mainFrame
     || event.senderFrame.url !== ui) throw new Error('Forbidden sender');
   try {
-    const value = await dispatch(action, args);
+    let value = await dispatch(action, args);
     // What the dashboard shows: the rooms just read, and the commands just sent.
     if (action === 'snapshot') keepReading(args[0], args[1], value);
-    if (action === 'history') keepReport(args[0], args[1], args[2], value);
+    if (action === 'history') {
+      keepReport(args[0], args[1], args[2], value);
+      value = await withRanges(args[0], args[2], value);
+    }
     if (action === 'command' || action === 'homeAction') settled(action, args, value);
     // The quota figure may have moved with any call.
     dashboardChanged();

@@ -77,6 +77,16 @@ test('the quota is shown in cloud mode only, with an alert when exhausted or dow
   assert.equal(summary({ reading: reading([cloudRoom()]), mode: 'local', quota: { remaining: 5, reserve: 10 }, now: NOW }).quota, null);
 });
 
+test('curves: the recorded ranges of each room, across midnight and cut to the window', () => {
+  const H = 3600000, from = NOW - 12 * H, to = NOW;
+  const local = [[{ id: 1, temperature: [[NOW - H, 20]], target: [], heat: [] }]];
+  const ranges = [{ 1: [{ from: from - 2 * H, to: from + H, min: 19, max: 21 }] },
+    { 1: [{ from: NOW - 2 * H, to: NOW + H, min: 19.5, max: 20.5 }], 9: [{ from, to, min: 1, max: 2 }] }];
+  const map = curves({ rooms: [{ id: 1 }], local, ranges, from, to });
+  assert.deepEqual(map.get(1).ranges, [{ from, to: from + H, min: 19, max: 21 }, { from: NOW - 2 * H, to: NOW, min: 19.5, max: 20.5 }]);
+  assert.equal(curves({ rooms: [{ id: 1 }], local, from, to }).get(1).ranges, undefined, 'no range, no key');
+});
+
 test('curves: the recorded history across midnight, cut to the window, the cloud report for a room without any', () => {
   const H = 3600000, from = NOW - 12 * H, to = NOW;
   const yesterday = [{ id: 1, temperature: [[from - H, 18], [from + H, 19]], target: [{ from: from - 2 * H, to: from + 2 * H, value: 20 }],
