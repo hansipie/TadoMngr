@@ -19,6 +19,22 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-1f6feb" alt="License GPL-3.0 or later"></a>
 </p>
 
+## Keep each room within a temperature range
+
+**Choose a target and a margin for each room.** With a target of **20.5 °C** and a margin of **±0.5 °C**, the lower threshold is **20 °C** and the upper threshold is **21 °C**.
+
+<p align="center">
+  <img src="docs/screenshots/app-temperature-range.png" width="316" alt="Living room controls: target set to 20.5 °C, with Keep within ±0.5 °C enabled and thresholds at 20 °C and 21 °C">
+</p>
+
+Open the room card, select the target, tick **Keep within** and click **Apply**. Change the margin per room in **Settings → Control rules**.
+
+- **At 20 °C or below:** Tado° Manager starts heating.
+- **At 21 °C or above:** it lowers the setpoint to a safety temperature by default. You can choose to switch heating off instead.
+- **Between the thresholds:** it keeps the previous heating decision, so it doesn't switch at every small change around the target.
+
+The thresholds appear as a green band in History and on the dashboard. Range control works in the cloud on classic tado° and tado° X, or locally through a compatible V3+ HomeKit bridge. The example uses a demo home.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-rooms-dark.png">
