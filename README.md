@@ -19,6 +19,21 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-1f6feb" alt="License GPL-3.0 or later"></a>
 </p>
 
+## Highlights
+
+- 🎯 **Temperature range control** for each room in cloud and HomeKit local modes. Choose a target and an adjustable margin (±0.5 °C by default). At the lower threshold the app starts heating, and at the upper threshold it lowers the setpoint to a safety value (optional: otherwise the heat is switched off).
+- 🗓️ **Weekly schedules** for each room through the cloud: time slots with a temperature and an optional margin, drawn over the tado° schedule, with import and export.
+- 🌡️ **Every room at a glance**: temperature, humidity, setpoint, current heating, mode (schedule, Tado° Manager schedule, kept temperature, manual, Boost, away, off).
+- 🎛️ **A dial for the setpoint**, from 5 °C to OFF, and a slider for its duration (next time block, a duration, until further notice). Every command is confirmed.
+- 🏠 **The whole home in one click**: away / home, schedule, 30-minute Boost, turn everything off.
+- 📈 **History** of the chosen day: temperature, setpoint, heating demand, humidity and weather, room by room.
+- 📡 **HomeKit local mode** (V3+ bridge): real time without quota, automatic control, and heating takeover when the internet is down, with reconciliation when it comes back.
+- 📊 **Dashboard**: a compact summary window, with each room's curve over the last 12 hours.
+- 🧮 **The tado° quota under control**: remaining requests, estimated cost before each read, reserve kept for commands.
+- 🌙 **Dark mode**, following the system or a saved choice.
+- 🌐 **English or French interface**, switched with one button.
+- 🔒 **Security first**: isolated windows, restricted IPC, session and pairing encrypted by the system keyring.
+
 ## Keep each room within a temperature range
 
 **Choose a target and a margin for each room.** With a target of **20.5 °C** and a margin of **±0.5 °C**, the lower threshold is **20 °C** and the upper threshold is **21 °C**.
@@ -61,21 +76,6 @@ Open the room card and click **Schedule**. The slots are drawn as you type over 
 - **A temperature chosen by hand** goes before the slots for its duration; **Resume the schedule** ends it early.
 
 Schedules work through the cloud, on classic tado° and tado° X, and need Tado° Manager to be running. The tado° schedule itself is never changed. See [docs/cloud-room-programs.md](docs/cloud-room-programs.md) for the details.
-
-## Highlights
-
-- 🎯 **Temperature range control** for each room in cloud and HomeKit local modes. Choose a target and an adjustable margin (±0.5 °C by default). At the lower threshold the app starts heating, and at the upper threshold it lowers the setpoint to a safety value (optional: otherwise the heat is switched off).
-- 🗓️ **Weekly schedules** for each room through the cloud: time slots with a temperature and an optional margin, drawn over the tado° schedule, with import and export.
-- 🌡️ **Every room at a glance**: temperature, humidity, setpoint, current heating, mode (schedule, Tado° Manager schedule, kept temperature, manual, Boost, away, off).
-- 🎛️ **A dial for the setpoint**, from 5 °C to OFF, and a slider for its duration (next time block, a duration, until further notice). Every command is confirmed.
-- 🏠 **The whole home in one click**: away / home, schedule, 30-minute Boost, turn everything off.
-- 📈 **History** of the chosen day: temperature, setpoint, heating demand, humidity and weather, room by room.
-- 📡 **HomeKit local mode** (V3+ bridge): real time without quota, automatic control, and heating takeover when the internet is down, with reconciliation when it comes back.
-- 📊 **Dashboard**: a compact summary window, with each room's curve over the last 12 hours.
-- 🧮 **The tado° quota under control**: remaining requests, estimated cost before each read, reserve kept for commands.
-- 🌙 **Dark mode**, following the system or a saved choice.
-- 🌐 **English or French interface**, switched with one button.
-- 🔒 **Security first**: isolated windows, restricted IPC, session and pairing encrypted by the system keyring.
 
 ## Screenshots
 
