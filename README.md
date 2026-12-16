@@ -24,7 +24,7 @@
 **Choose a target and a margin for each room.** With a target of **20.5 °C** and a margin of **±0.5 °C**, the lower threshold is **20 °C** and the upper threshold is **21 °C**.
 
 <p align="center">
-  <img src="docs/screenshots/app-temperature-range.png" width="316" alt="Living room controls: target set to 20.5 °C, with Keep within ±0.5 °C enabled and thresholds at 20 °C and 21 °C">
+  <img src="docs/screenshots/app-temperature-range.png" width="294" alt="Office controls: target set to 20.5 °C, with Keep within ±0.5 °C enabled, thresholds at 20 °C and 21 °C, and no time limit">
 </p>
 
 Open the room card, select the target, tick **Keep within**, set the margin next to it and click **Apply**. The duration below applies to the temperature you chose, fixed or kept within its margin: the room then goes back to its schedule.
@@ -42,10 +42,31 @@ The thresholds appear as a green band in History and on the dashboard. Range con
   </picture>
 </p>
 
+## Plan the week of each room
+
+**Give a room its own time slots, each with a temperature and, if you want, a margin.** They replace the tado° schedule while Tado° Manager runs; outside the slots, tado° takes over.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-schedule-dark.png">
+    <img src="docs/screenshots/app-schedule-light.png" width="820" alt="The schedule window of the living room: three time slots to edit on the left; on the right, the slots drawn over the dashed tado° schedule, for weekdays and for the weekend, with the slot in force marked">
+  </picture>
+</p>
+
+Open the room card and click **Schedule**. The slots are drawn as you type over the tado° schedule (dashed), and the list below each chart says what applies when.
+
+- **Save** applies the slots. An overnight slot ends on the next day.
+- **Back to the cloud schedule** deletes the room's slots, after a confirmation, and gives the room back to tado°.
+- **Import** and **Export** keep a room's slots in a file, or copy them to another room.
+- **A temperature chosen by hand** goes before the slots for its duration; **Resume the schedule** ends it early.
+
+Schedules work through the cloud, on classic tado° and tado° X, and need Tado° Manager to be running. The tado° schedule itself is never changed. See [docs/cloud-room-programs.md](docs/cloud-room-programs.md) for the details.
+
 ## Highlights
 
 - 🎯 **Temperature range control** for each room in cloud and HomeKit local modes. Choose a target and an adjustable margin (±0.5 °C by default). At the lower threshold the app starts heating, and at the upper threshold it lowers the setpoint to a safety value (optional: otherwise the heat is switched off).
-- 🌡️ **Every room at a glance**: temperature, humidity, setpoint, current heating, mode (schedule, manual, Boost, away, off).
+- 🗓️ **Weekly schedules** for each room through the cloud: time slots with a temperature and an optional margin, drawn over the tado° schedule, with import and export.
+- 🌡️ **Every room at a glance**: temperature, humidity, setpoint, current heating, mode (schedule, Tado° Manager schedule, kept temperature, manual, Boost, away, off).
 - 🎛️ **A dial for the setpoint**, from 5 °C to OFF, and a slider for its duration (next time block, a duration, until further notice). Every command is confirmed.
 - 🏠 **The whole home in one click**: away / home, schedule, 30-minute Boost, turn everything off.
 - 📈 **History** of the chosen day: temperature, setpoint, heating demand, humidity and weather, room by room.
@@ -60,7 +81,7 @@ The thresholds appear as a green band in History and on the dashboard. Range con
 
 | Setting a room | A day's history |
 |---|---|
-| <img src="docs/screenshots/app-setpoint.png" alt="The setpoint dial and the duration slider on the living room card"> | <img src="docs/screenshots/app-history-light.png" alt="The history: outdoor weather, then the living room's temperature, setpoint and heating over 24 hours"> |
+| <img src="docs/screenshots/app-setpoint.png" alt="The living room card, open on the slot in force: setpoint dial, margin and duration"> | <img src="docs/screenshots/app-history-light.png" alt="The history: outdoor weather, then the living room's temperature, setpoint and heating over 24 hours"> |
 
 | Dashboard (light) | Dashboard (dark) | History (dark) |
 |---|---|---|
@@ -174,7 +195,7 @@ The endpoints for schedules (`schedule/activeTimetable`, `schedule/timetables/{i
 
 With a bridge lagging behind a cloud command, the card keeps the state confirmed by tado° for a few minutes, instead of briefly reverting to the old state.
 
-Air conditioning, hot water and rooms that are offline or without recognised capabilities are read-only. Schedules can be viewed but not edited. No device installation, geolocation or local radio connection.
+Air conditioning, hot water and rooms that are offline or without recognised capabilities are read-only. The tado° schedule can be viewed but not edited: Tado° Manager schedules run over it, from the app. No device installation, geolocation or local radio connection.
 
 By default, the *Stay signed in on this computer* box is ticked: only the tado° refresh token (never a password, which Tado° Manager never sees; never the access token) is kept in `tado-session.bin`, encrypted by the system keyring (Electron `safeStorage`, refused without a keyring), with mode 0600. tado° rotates this token on each use: each new token replaces the previous one in the file. At launch, Tado° Manager exchanges it for an access token; if it is refused, the file is deleted and a new sign-in is requested; without internet, the session is kept in memory (and the local takeover applies if turned on). Box unticked: the tokens stay in the main process's memory and are forgotten on close. *Sign out* also deletes the saved session. The renderer receives neither token nor password. Signing out is local and does not revoke the session on the server.
 
@@ -225,6 +246,9 @@ The XAPK and the full proprietary bundle are not redistributed in this repositor
 - `src/pairing-store.mjs`: pairing and room map, encrypted by the system keyring.
 - `src/local.mjs`: local mode client, same shapes as the cloud client.
 - `src/schedule.mjs`: validation of copied schedules and computation of the current block in the home's time zone.
+- `src/cloud-ranges.mjs`: cloud control of temperature ranges and weekly schedules, with expiring commands.
+- `src/room-program.mjs`: validation of a room's weekly slots, the slot in force and the next change.
+- `src/program-file.mjs`: file format of an exported room schedule.
 - `src/autopilot.mjs`: automatic local control (schedule, away, open window, frost protection) and its settings.
 - `src/traffic.mjs`: exchanges with tado° and the bridge for the *Communications* window, in memory, without credentials.
 - `src/comm-log.mjs`: the same exchanges on disk, one JSONL file per day, kept 30 days.
@@ -241,6 +265,7 @@ The XAPK and the full proprietary bundle are not redistributed in this repositor
 - `electron/entry.mjs`: entry point; starts `electron/legacy-decrypt.mjs` (decryption under the old name, for the takeover) or `electron/main.mjs`.
 - `renderer/`: local interface in English and French; `renderer/app.js` holds the room cards, the dial, the duration, the whole-home actions, the *Devices* tab and the schedule window.
 - `renderer/dashboard.html`, `renderer/dashboard.js` and `electron/dashboard-preload.cjs`: Dashboard window, with its own IPC channel limited to two read actions (its summary, opening the main window).
+- `renderer/program-view.js`: what applies each day, slots over the tado° schedule, and checks on the slots being edited.
 - `renderer/history.js`: “History” view (one chart per room, synchronised cursor). It reads `GET /api/v2/homes/{id}/zones/{zone}/dayReport?date=YYYY-MM-DD`, a known public endpoint but **absent from the evidence extracted from the XAPK**; it is also used for tado° X without validation on a real device.
 - `test/`: reference contracts and offline regression.
 - `scripts/screenshots/`: README screenshots, taken in a real Electron on made-up data (no account, no network).
