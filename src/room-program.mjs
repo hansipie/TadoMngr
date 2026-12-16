@@ -28,13 +28,14 @@ export function roomProgram(raw) {
     if (!Array.isArray(days) || !days.length || days.length > 7 || new Set(days).size !== days.length
         || days.some(d => !Number.isInteger(d) || d < 0 || d > 6)
         || typeof start !== 'string' || typeof end !== 'string' || !TIME.test(start) || !TIME.test(end)
-        || start === end || !Number.isFinite(celsius) || celsius < 5 || celsius > 30
+        || (start === end && start !== '00:00') || !Number.isFinite(celsius) || celsius < 5 || celsius > 30
         || (delta !== null && (!Number.isFinite(delta) || delta < 0.1 || delta > 5
           || Math.abs(delta * 10 - Math.round(delta * 10)) > 1e-6
           || celsius - delta < 5 - 1e-8 || celsius + delta > 30 + 1e-8))) reject();
+    // From midnight to midnight: the whole day.
     const from = minutes(start), to = minutes(end);
     for (const day of days) {
-      const first = day * DAY + from, last = day * DAY + to + (to < from ? DAY : 0);
+      const first = day * DAY + from, last = day * DAY + to + (to <= from ? DAY : 0);
       segments.push([first, Math.min(last, WEEK)]);
       if (last > WEEK) segments.push([0, last - WEEK]);
     }
@@ -49,7 +50,7 @@ function slotAt({ slots, timeZone }, now) {
   const { minute, midnight } = position(new Date(now), timeZone);
   for (const [index, slot] of slots.entries()) {
     const from = minutes(slot.start), to = minutes(slot.end);
-    const duration = to - from + (to < from ? DAY : 0);
+    const duration = to - from + (to <= from ? DAY : 0);
     for (const day of slot.days) {
       const elapsed = (minute - (day * DAY + from) + WEEK) % WEEK;
       const started = midnight - (elapsed > minute % DAY ? DAY * MINUTE : 0);
@@ -60,6 +61,19 @@ function slotAt({ slots, timeZone }, now) {
 }
 
 export function activeRoomSlot(program, now) { return program ? slotAt(program, now) : null; }
+
+// When the schedule next changes: a slot starts or ends.
+export function nextSlotChange(program, now) {
+  const { minute } = position(new Date(now), program.timeZone);
+  const ahead = Math.min(...program.slots.flatMap(({ days, start, end }) => {
+    const from = minutes(start), to = minutes(end);
+    return days.flatMap(day => [day * DAY + from, day * DAY + to + (to <= from ? DAY : 0)]);
+  }).map(edge => (edge - minute + WEEK) % WEEK || WEEK));
+  const at = Math.floor(now / MINUTE) * MINUTE + ahead * MINUTE;
+  // The clocks may change in between: come back to the wall-clock time of the slot.
+  const shift = (position(new Date(at), program.timeZone).minute - minute - ahead + 2 * WEEK + WEEK / 2) % WEEK - WEEK / 2;
+  return at - shift * MINUTE > now ? at - shift * MINUTE : at;
+}
 
 // Walk actual minutes, not wall-clock minutes: an offset change must not let a lease spill over a boundary.
 export function slotLeaseSeconds(program, now, key, maxSeconds) {

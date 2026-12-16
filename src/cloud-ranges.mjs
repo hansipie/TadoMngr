@@ -1,15 +1,36 @@
-import { Autopilot } from './autopilot.mjs';
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import { Autopilot, liveRange } from './autopilot.mjs';
 import { ProtocolError } from './transport.mjs';
-import { activeRoomSlot, slotLeaseSeconds } from './room-program.mjs';
+import { activeRoomSlot, nextSlotChange, slotLeaseSeconds } from './room-program.mjs';
 
 const MINUTE = 60000;
 export const CLOUD_RANGE_INTERVAL = 15 * MINUTE;
 const LOW_QUOTA_INTERVAL = 30 * MINUTE;
 const LEASE_SECONDS = 5400;
+const RETRY = 5 * MINUTE;
+// A command ends a little before its slot or its range, so that tado° has let go when the next one starts.
 const SLOT_SEND_MARGIN = 5;
 // Bridge values older than this are not used: the live feed reads everything at least every 5 minutes.
 const BRIDGE_FRESH = 10 * MINUTE;
 
+/* The timed commands the app has in force at tado°, by room. Kept on disk: after a restart, they must not be taken for
+   commands made by hand, which the schedules leave alone. */
+export class LeaseFile {
+  constructor({ file }) { this.file = file; }
+  async load() {
+    try {
+      return Object.entries(JSON.parse(await readFile(this.file, 'utf8'))).filter(([key, l]) => /^\d+:\d+$/.test(key)
+        && Number.isFinite(l?.until) && (l.power === 'OFF' || (l.power === 'ON' && Number.isFinite(l.celsius))));
+    } catch { return []; }
+  }
+  async save(leases) {
+    const temporary = `${this.file}.tmp`;
+    await writeFile(temporary, JSON.stringify(Object.fromEntries(leases)), { mode: 0o600 });
+    await rename(temporary, this.file);
+  }
+}
+
+// A temperature set on a room's card, fixed or kept within a range, goes before the room's schedule until it ends.
 // The cloud uses the same range decisions as HomeKit. Its commands expire on the server
 // so tado° can resume its schedule if the app stops, loses its session or runs out of quota.
 // When a paired bridge gives the temperature of every configured room, the ranges are checked each minute
@@ -25,10 +46,13 @@ export class CloudRanges {
   #presenceChanged = false;
   #slots = '';
   #leases = new Map();
+  #takeover = new Set();
+  // Commands made by hand over a slot, by room: when they end, the slot resumes.
+  #overrides = new Map();
 
-  constructor({ client, quota, settings, journal, rangeHistory, connected, homeIds, bridge = () => null, now = Date.now }) {
+  constructor({ client, quota, settings, journal, rangeHistory, connected, homeIds, bridge = () => null, leaseFile = null, now = Date.now }) {
     // bridge(home): the live feed's { source, updatedAt, rooms }, without any request.
-    Object.assign(this, { client, quota, connected, homeIds, bridge, now });
+    Object.assign(this, { client, quota, connected, homeIds, bridge, leaseFile, now });
     const cloud = this;
     // A recorded range stands until two slow passes have gone by: the band stops if the cloud pilot stops.
     this.pilot = new Autopilot({ settings, journal, now, rangeHistory, rangeHoldMs: 2 * LOW_QUOTA_INTERVAL, local: {
@@ -37,71 +61,158 @@ export class CloudRanges {
       snapshot: (home, generation) => this.#snapshot(home, generation),
       setRoom: async (home, room, { power, celsius, slot }, stillNeeded) => {
         const key = `${home}:${room}`;
-        const program = this.pilot.settings.programs?.[key];
-        const remaining = () => slotLeaseSeconds(program, this.now(), slot.key, LEASE_SECONDS);
-        const seconds = slot ? Math.min(LEASE_SECONDS, remaining() - SLOT_SEND_MARGIN) : LEASE_SECONDS;
+        const program = this.pilot.settings.programs?.[key], rangeEnd = slot ? null : this.#range(key)?.until;
+        const remaining = () => (slot ? slotLeaseSeconds(program, this.now(), slot.key, LEASE_SECONDS)
+          : rangeEnd ? Math.floor((rangeEnd - this.now()) / 1000) : Infinity);
+        const seconds = Math.min(LEASE_SECONDS, remaining() - SLOT_SEND_MARGIN);
         if (seconds < 60) return null;
         const command = { action: 'set', power, temperature: celsius, mode: 'TIMER', seconds };
-        if (!(await this.#write(home, room, command, () => stillNeeded() && (!slot || remaining() >= seconds)))) return null;
+        if (!(await this.#write(home, room, command, () => stillNeeded() && remaining() >= seconds))) return null;
         const until = this.now() + seconds * 1000;
-        if (slot) this.#leases.set(key, { power, celsius, until });
+        this.#takeover.delete(key);
+        await this.#lease(key, { power, celsius, until, slot: !!slot });
         this.#remember(home, room, { power, target: celsius, manual: true, until });
         return { power, celsius };
       },
       release: async (home, room, stillNeeded) => {
         const sent = await this.#write(home, room, { action: 'resume' }, stillNeeded);
-        if (sent) this.#remember(home, room, { manual: false, until: null });
+        if (sent) {
+          await this.#lease(`${home}:${room}`, null);
+          this.#remember(home, room, { manual: false, until: null });
+        }
         return sent;
       },
       slotSeconds: (key, slot, now) => slotLeaseSeconds(this.pilot.settings.programs[key], now, slot, LEASE_SECONDS),
-      timedSlot: (key, _room, now) => activeRoomSlot(this.pilot.settings.programs?.[key], now),
+      timedSlot: (key, _room, now) => this.#slot(key, now),
       hasOtherOverride: (room, key, now) => {
+        this.#overrides.delete(key);
         if (!room.manual || (Number.isFinite(room.until) && room.until <= now)) return false;
-        const lease = this.#leases.get(key);
-        return !lease || !Number.isFinite(room.until) || Math.abs(lease.until - room.until) > MINUTE
-          || lease.power !== room.power || (lease.power === 'ON' && lease.celsius !== room.target);
+        if (this.#takeover.has(key) || this.owns(room, key, now)) return false;
+        if (Number.isFinite(room.until)) this.#overrides.set(key, room.until);
+        return true;
       },
+      owns: (room, key, now) => this.owns(room, key, now),
       away: home => this.#away(home),
       rangeMatches: (room, time, slot, key) => {
         if (!room.manual) return false;
         const minimum = this.#margin(room) + MINUTE;
-        const limit = slot ? Math.min(minimum, slotLeaseSeconds(this.pilot.settings.programs[key], time, slot.key, LEASE_SECONDS) * 1000
-          - (SLOT_SEND_MARGIN + 2) * 1000) : minimum;
-        return room.until > time + limit;
+        const end = slot ? time + slotLeaseSeconds(this.pilot.settings.programs[key], time, slot.key, LEASE_SECONDS) * 1000
+          : this.#range(key, time)?.until ?? Infinity;
+        // A command that outlasts its slot or its range (since shortened) is sent again with the right end.
+        if (room.until > end + MINUTE) return false;
+        return room.until > Math.min(time + minimum, end - (SLOT_SEND_MARGIN + 2) * 1000);
       },
     } });
   }
 
-  #activeSlots() {
-    return Object.entries(this.pilot.settings.programs ?? {}).flatMap(([key, program]) => {
-      const slot = activeRoomSlot(program, this.now());
-      return slot ? [`${key}=${slot.key}`] : [];
+  // Whether the manual setting tado° reports is the app's own timed command, unchanged.
+  owns(room, key, now = this.now()) {
+    const lease = this.#leases.get(key);
+    return !!lease && room.manual === true && lease.until > now && Number.isFinite(room.until) && Math.abs(lease.until - room.until) <= MINUTE
+      && lease.power === room.power && (lease.power === 'OFF' || Math.abs(lease.celsius - room.target) < 0.05);
+  }
+  async #lease(key, lease) {
+    if (lease) this.#leases.set(key, lease);
+    else if (!this.#leases.delete(key)) return;
+    for (const [k, { until }] of this.#leases) if (until <= this.now()) this.#leases.delete(k);
+    await this.leaseFile?.save(this.#leases).catch(() => {});
+  }
+  // The range of a room until its end, and the slot in force: none while a range goes before the schedule.
+  #range(key, now = this.now()) {
+    const range = this.pilot.settings.ranges?.[key];
+    return liveRange(range, now) ? range : null;
+  }
+  #slot(key, now = this.now()) { return this.#range(key, now) ? null : activeRoomSlot(this.pilot.settings.programs?.[key], now); }
+  // The slot in force replaces the command made by hand, once.
+  takeOver(key) { if (this.#slot(key)) this.#takeover.add(key); }
+  /* Back to the schedule before the end of the temperature set by hand: its slot in force applies now. Returns the state
+     of the schedule; anything but "running" leaves the command made by hand in place. */
+  async resumeProgram(home, id) {
+    const key = `${home}:${id}`;
+    this.takeOver(key);
+    this.pilot.forget(home, id);
+    if (this.#slot(key)) await this.tick({ force: true });
+    return this.#programStates()[key] ?? null;
+  }
+  // The same with no slot in force: tado° takes the room back.
+  async resumeRoom(home, id, generation) {
+    const key = `${home}:${id}`;
+    if (this.#slot(key)) { this.takeOver(key); return; }
+    if (await this.#write(home, id, { action: 'resume' }, () => true, generation)) this.#remember(home, id, { manual: false, until: null });
+    await this.#lease(key, null);
+  }
+  // After an edit that leaves no slot in force: tado° takes over now, not when the slot's command expires.
+  async releaseSlot(home, id, generation) {
+    const key = `${home}:${id}`, lease = this.#leases.get(key);
+    if (!lease || lease.until <= this.now() || this.#range(key) || this.#slot(key)) return;
+    const room = (await this.read(home, generation)).find(item => item.id === id);
+    if (room && this.owns(room, key)) await this.#write(home, id, { action: 'resume' }, () => true, generation);
+    await this.#lease(key, null);
+  }
+  // What each schedule does now: replaced (by a range set on the card), off (no slot in force), running, waiting, retry, away, paused or override (by hand).
+  #programStates() {
+    const { error } = this.pilot.status();
+    return Object.fromEntries(Object.entries(this.pilot.settings.programs ?? {}).map(([key, program]) => [key,
+      this.#range(key) ? 'replaced' : !activeRoomSlot(program, this.now()) ? 'off' : error ? 'retry' : !this.connected() ? 'waiting' : this.pilot.slotStatus(key)]));
+  }
+
+  // When each schedule next changes, for a temperature set "until the next slot".
+  #programNext() {
+    return Object.fromEntries(Object.entries(this.pilot.settings.programs ?? {}).map(([key, program]) => [key, nextSlotChange(program, this.now())]));
+  }
+
+  // The slots in force; "!" while a command made by hand holds one until a known time.
+  #activeSlots(now = this.now()) {
+    return Object.keys(this.pilot.settings.programs ?? {}).flatMap(key => {
+      const slot = this.#slot(key, now);
+      return slot ? [`${key}=${slot.key}${this.#overrides.get(key) > now ? '!' : ''}`] : [];
     }).join(';');
   }
   #configuredRooms() { return { ...this.pilot.settings.programs, ...this.pilot.settings.ranges }; }
   #selectedRooms() {
     return Object.entries(this.#configuredRooms()).filter(([key]) =>
-      this.pilot.settings.ranges[key] || activeRoomSlot(this.pilot.settings.programs?.[key], this.now()));
+      this.#range(key) || this.#slot(key));
   }
   get configured() { return Object.keys(this.#configuredRooms()).length > 0; }
+  #endedRanges() { return Object.entries(this.pilot.settings.ranges ?? {}).filter(([, range]) => !liveRange(range, this.now())); }
+  // Ranges whose end has come. Their last command ends with them; one sent before the range was shortened is cancelled.
+  async #endRanges() {
+    for (const [key, { until, generation }] of this.#endedRanges()) {
+      await this.pilot.dropRange(key, until);
+      if (!(this.#leases.get(key)?.until > this.now() + MINUTE)) continue;
+      try { await this.releaseSlot(...key.split(':').map(Number), generation); } catch { /* it expires by itself */ }
+    }
+  }
   get ready() {
+    if (this.connected() && this.#endedRanges().length) return true;
     const slots = this.#activeSlots();
     return this.configured && this.connected() && (slots !== this.#slots
       ? this.now() >= this.#blocked
       : this.#selectedRooms().length > 0 && (this.#readDue() || this.#bridged()));
   }
   status() {
-    return { ...this.pilot.status(), running: this.configured && this.connected(), bridge: this.connected() && this.#bridged() };
+    // The scheduled settings in force: what the app itself sent, as opposed to a manual command.
+    const slots = Object.fromEntries([...this.#leases].filter(([, lease]) => lease.slot && lease.until > this.now()));
+    return { ...this.pilot.status(), slots, programStates: this.#programStates(), programNext: this.#programNext(), running: this.configured && this.connected(), bridge: this.connected() && this.#bridged() };
   }
-  load() { return this.pilot.load(); }
-  stop() { this.#readSoon(); this.#slots = ''; this.#cache.clear(); this.#leases.clear(); this.pilot.stop(); }
+  async load() {
+    for (const [key, lease] of await this.leaseFile?.load() ?? []) if (!this.#leases.has(key)) this.#leases.set(key, lease);
+    return this.pilot.load();
+  }
+  stop() { this.#readSoon(); this.#slots = ''; this.#cache.clear(); this.#takeover.clear(); this.#overrides.clear(); this.pilot.stop(); }
   // Away or home was just chosen in the app: apply it at the next minute instead of the next reading.
   presenceChanged() { this.#readSoon(); this.#presenceChanged = true; }
-  noteManual(home, room) {
+  // set: a temperature or off, with its own duration; otherwise the room was given back to tado° (see Autopilot).
+  noteManual(home, room, { set = false } = {}) {
+    void this.#lease(`${home}:${room}`, null);
+    this.#takeover.delete(`${home}:${room}`);
+    this.#overrides.delete(`${home}:${room}`);
     if (!this.#configuredRooms()[`${home}:${room}`]) return;
     // The remembered setting no longer holds.
     if (this.#bridged()) this.#readSoon();
-    this.pilot.noteManual(home, room);
+    this.pilot.noteManual(home, room, { set });
+    // Over a slot, the next pass reads when the command ends.
+    if (set) this.#slots = '';
   }
 
   #readSoon() { this.#last = null; this.#blocked = 0; }
@@ -202,8 +313,7 @@ export class CloudRanges {
     return this.#presence.get(home) === true;
   }
 
-  async #write(home, room, command, stillNeeded) {
-    const generation = this.#configuredRooms()[`${home}:${room}`]?.generation;
+  async #write(home, room, command, stillNeeded, generation = this.#configuredRooms()[`${home}:${room}`]?.generation) {
     if (!generation || !this.connected() || !stillNeeded()) return false;
     let sent = false;
     this.quota.begin('commandes');
@@ -219,10 +329,12 @@ export class CloudRanges {
   }
 
   async tick({ force = false } = {}) {
-    if (!this.configured || !this.connected() || (!force && !this.ready)) return;
+    if (!this.configured || !this.connected()) return;
+    await this.#endRanges();
+    if (!force && !this.ready) return;
     const { limit, blockedUntil } = this.quota.status();
     this.#interval = limit > 200 ? CLOUD_RANGE_INTERVAL : LOW_QUOTA_INTERVAL;
-    const slots = this.#activeSlots();
+    const started = this.now(), slots = this.#activeSlots();
     this.#full = force || slots !== this.#slots || this.#readDue();
     this.#slots = slots;
     if (!this.#selectedRooms().length) return;
@@ -230,6 +342,14 @@ export class CloudRanges {
     this.#fresh.clear();
     this.#presence.clear();
     await this.pilot.tick({ refresh: force });
+    // With the commands made by hand this pass found.
+    this.#slots = this.#activeSlots(started);
+    // A slot that could not start is tried again soon, not at the next slow reading: it may be short.
+    const { error } = this.pilot.status();
+    if (slots && (error || Object.values(this.#programStates()).includes('retry'))) {
+      this.#slots = '';
+      this.#blocked = Math.max(this.quota.status().blockedUntil ?? 0, this.now() + (error === 'QUOTA_RESERVE' ? MINUTE : RETRY));
+    }
     this.#presenceChanged = false;
   }
 }

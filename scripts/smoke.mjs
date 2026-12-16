@@ -55,15 +55,15 @@ try {
     unauthorizedProgram: await window.tado.roomProgramSet(42, 'CLASSIC', 7, []),
     scripts: [typeof renderRooms, typeof updateHistoryCost, typeof renderQuota]
   }))()`);
-  assert.deepEqual(result.programEditor, [1, 5, '']);
+  assert.deepEqual(result.programEditor, [1, 5, '0.5']);
   assert.equal(result.unauthorizedProgram.error.code, 'NOT_CONNECTED');
   assert.equal(result.title, 'Tado° Manager');
   assert.equal(result.heading, 'Tado° Manager');
   assert.equal(result.loginVisible, true);
   assert.equal(result.nodeAvailable, false);
-  assert.deepEqual(result.bridge, ['about', 'autopilot', 'autopilotDelta', 'autopilotRange', 'autopilotSet', 'background', 'backgroundSet', 'command', 'connectivity', 'copySchedules', 'deviceStart', 'deviceWait', 'estimate', 'featureRead', 'featureWrite',
+  assert.deepEqual(result.bridge, ['about', 'autopilot', 'autopilotRange', 'autopilotSet', 'background', 'backgroundSet', 'command', 'connectivity', 'copySchedules', 'deviceStart', 'deviceWait', 'estimate', 'featureRead', 'featureWrite',
     'history', 'homeAction', 'homes', 'identify', 'language', 'languageSet', 'live', 'localDiscover', 'localForget', 'localPair', 'localStart', 'localStatus', 'login', 'logout', 'onEvent', 'quota',
-    'reconcile', 'reconcileDone', 'roomProgramGet', 'roomProgramSet', 'schedule', 'setReserve', 'snapshot', 'startup', 'status', 'theme', 'themeSet', 'traffic', 'trafficDetail']);
+    'reconcile', 'reconcileDone', 'roomProgramExport', 'roomProgramGet', 'roomProgramImport', 'roomProgramSet', 'schedule', 'setReserve', 'snapshot', 'startup', 'status', 'theme', 'themeSet', 'traffic', 'trafficDetail']);
   assert.equal(result.aboutButton, result.languageDefault === 'fr' ? 'À propos' : 'About');
   assert.ok(['en', 'fr'].includes(result.languageDefault));
   assert.equal(result.languageInvalid.ok, false);
@@ -87,7 +87,7 @@ try {
   assert.deepEqual(traffic, { listed: true, opened: true, rows: [['homekit', 'OK · 5 ms', ''],
     ['cloud', '503 · HTTP_ERROR · 5 ms', 'Quota: 1 · +2 elsewhere · 84 / 100 left']] });
   const ranges = await win.webContents.executeJavaScript(`(async () => {
-    const denied = [await window.tado.autopilotRange(42, 7, 20), await window.tado.autopilotDelta(42, 7, 0.5)];
+    const denied = [await window.tado.autopilotRange(42, 7, 20), await window.tado.autopilotRange(42, 7, 20, 'CLASSIC', 0.25)];
     const original = { localMode, activeHome, rooms, lang };
     const state = { settings: { ranges: { '42:7': { min: 19, max: 21 } }, deltas: { '42:7': 1 } }, rangeStates: { '42:7': 'heating' } };
     const idle = { settings: { ranges: {}, deltas: { '42:7': 1 } }, rangeStates: {} };
@@ -101,20 +101,30 @@ try {
         drawRooms();
         drawRanges(state);
         const row = document.querySelector('#ap-range-rooms .ap-range-row');
-        const input = row.querySelector('input');
+        // The margin is set on the card: a periodic refresh keeps the one being typed, Cancel drops it.
+        const card = document.querySelector('#rooms article.room'), input = card.querySelector('.hold input[type="number"]');
         const saved = input.value;
+        card.classList.add('flipped');
         input.value = '2';
+        input.dispatchEvent(new Event('input'));
         drawRanges(state);
-        return { summary: row.querySelector('[role="status"]').textContent, delta: saved, draft: input.value };
+        const draft = [input.value, card.querySelector('.hold-range').textContent];
+        card.classList.remove('flipped');
+        card.resetHold();
+        return { summary: row.querySelector('[role="status"]').textContent, inputs: row.querySelectorAll('input').length, delta: saved, draft, reset: input.value };
       });
       const card = document.querySelector('#rooms article.room');
-      const face = () => [card.querySelector('.hold input').checked, card.querySelector('.hold span').textContent, card.knob.value,
+      const face = () => [card.querySelector('.hold input').checked, card.querySelector('.hold').textContent, card.knob.value,
         card.querySelector('.badge').textContent, card.classList.contains('off')];
       const kept = face();
       drawRanges(idle);
       const free = [card.querySelector('.hold input').checked, card.knob.off, card.querySelector('.hold input').disabled, card.classList.contains('off')];
       card.knob.value = 21.5;
-      const turned = card.querySelector('.hold span').textContent;
+      const turned = card.querySelector('.hold').textContent;
+      // Over HomeKit too, a fixed temperature has its duration.
+      const local = [card.querySelector('.duration').hidden];
+      drawRanges({ settings: { ranges: {}, deltas: {}, fixed: { '42:7': { power: 'ON', celsius: 21 } } }, rangeStates: {} });
+      local.push(card.querySelector('.badge').textContent);
       localMode = false;
       activeHome = { id: 42, generation: 'LINE_X' };
       rooms = [
@@ -124,12 +134,29 @@ try {
       drawRooms();
       drawRanges(idle);
       const cloudCard = document.querySelector('#rooms article.room');
+      // The duration applies to a temperature kept as well as to a fixed one.
       const before = cloudCard.querySelector('.duration').hidden;
       cloudCard.querySelector('.hold input').click();
       const cloud = [document.getElementById('ap-ranges').hidden, document.getElementById('ap-range-cloud-hint').hidden,
         [...document.querySelectorAll('#ap-range-rooms .ap-range-row')].map(row => row.dataset.room),
         before, cloudCard.querySelector('.duration').hidden];
-      return { denied: denied.map(r => r.error?.code), rows, kept, free, turned, cloud };
+      cloudCard.classList.remove('flipped');
+      const held = until => drawRanges({ settings: { ranges: { '42:7': { min: 19, max: 21, generation: 'LINE_X', ...until } }, deltas: {} }, rangeStates: {} });
+      held({});
+      cloud.push(cloudCard.duration.value.mode);
+      const end = new Date(); end.setHours(23, 59, 0, 0);
+      held({ until: end.getTime() });
+      cloud.push(cloudCard.querySelector('.badge').textContent, cloudCard.duration.value.mode);
+      // The settings open on what is in force: the slot and its margin, not the threshold sent, then a command by hand.
+      const inForce = () => { cloudCard.resetHold(); return [cloudCard.knob.value, cloudCard.querySelector('.hold input').checked,
+        cloudCard.querySelector('.hold input[type="number"]').value, cloudCard.duration.value.mode]; };
+      const weekly = state => drawRanges({ settings: { ranges: {}, deltas: {}, programs: { '42:7': { generation: activeHome.generation, timeZone: 'UTC',
+        slots: [{ days: [0, 1, 2, 3, 4, 5, 6], start: '00:00', end: '00:00', celsius: 20.5, delta: 0.8 }] } } }, rangeStates: {}, programStates: { '42:7': state },
+        slots: {}, programNext: { '42:7': Date.now() + 18000000 } });
+      Object.assign(rooms[0], { manual: true, power: 'ON', target: 23, until: Date.now() + 4800000 });
+      weekly('running'); const setting = [inForce()];
+      weekly('override'); setting.push(inForce());
+      return { denied: denied.map(r => r.error?.code), rows, kept, free, turned, local, cloud, setting };
     } finally {
       ({ localMode, activeHome, rooms } = original);
       setLanguage(original.lang);
@@ -137,11 +164,12 @@ try {
       drawRanges(null);
     }
   })()`);
-  assert.deepEqual(ranges, { denied: ['LOCAL_NOT_CONNECTED', 'NOT_CONNECTED'], rows: [
-    { summary: '19 à 21 °C · Demande de chauffe', delta: '1', draft: '2' },
-    { summary: '19 to 21 °C · Heat requested', delta: '1', draft: '2' },
-  ], kept: [true, 'Keep within ± 1 °C (19 to 21 °C)', 20, 'Kept', false], free: [false, true, true, true],
-  turned: 'Keep within ± 1 °C (20.5 to 22.5 °C)', cloud: [false, false, ['7'], false, true] });
+  assert.deepEqual(ranges, { denied: ['LOCAL_NOT_CONNECTED', 'INVALID_PARAMETER'], rows: [
+    { summary: '19 à 21 °C · Demande de chauffe', inputs: 0, delta: '1', draft: ['2', ' (de 18 à 22 °C)'], reset: '1' },
+    { summary: '19 to 21 °C · Heat requested', inputs: 0, delta: '1', draft: ['2', ' (18 to 22 °C)'], reset: '1' },
+  ], kept: [true, 'Keep within ±°C (19 to 21 °C)', 20, 'Kept', false], free: [false, true, true, true],
+  turned: 'Keep within ±°C (20.5 to 22.5 °C)', local: [false, 'Manual control'], cloud: [false, false, [], false, false, 'MANUAL', 'Kept until 23:59', 'TIMER'],
+  setting: [[20.5, true, '0.8', 'NEXT_TIME_BLOCK'], [23, false, '0.5', 'TIMER']] });
   assert.equal(JSON.parse((await import('node:fs')).readFileSync((await import('node:path')).join(app.getPath('userData'), 'ui-language.json'), 'utf8')).language, 'en');
   assert.equal(result.about.value.name, 'Tado° Manager');
   assert.equal(result.about.value.credit, 'ansicode');

@@ -7,6 +7,7 @@
   <title>Tado° Manager</title>
   <link rel="stylesheet" href="style.css">
   <script src="i18n.js" defer></script>
+  <script src="program-view.js" defer></script>
   <script src="app.js" defer></script>
   <script src="history.js" defer></script>
   <script src="quota.js" defer></script>
@@ -25,25 +26,38 @@
     <form method="dialog"><button id="about-close" class="primary" data-free="true" data-i18n="common.close">Fermer</button></form>
   </dialog>
   <dialog id="room-program" aria-labelledby="room-program-title">
-    <h2 id="room-program-title"></h2>
-    <p id="room-program-note" class="hint"></p>
-    <form id="room-program-form">
-      <div id="room-program-slots"></div>
-      <p class="hint" data-i18n="roomProgram.empty"></p>
+    <div class="room-program-head">
+      <h2 id="room-program-title"></h2>
+      <div id="room-program-files">
+        <button id="room-program-import" type="button" data-i18n="roomProgram.import"></button>
+        <button id="room-program-export" type="button" data-i18n="roomProgram.export"></button>
+      </div>
+    </div>
+    <div class="room-program-state">
+      <p id="schedule-state" role="status"></p>
+      <button id="room-program-resume" type="button" data-i18n="roomProgram.back"></button>
+    </div>
+    <div class="room-program-body">
+      <form id="room-program-form">
+        <div id="room-program-slots"></div>
+        <button id="room-program-add" type="button" data-i18n="roomProgram.add"></button>
+        <p class="hint" data-i18n="roomProgram.empty"></p>
+        <p id="room-program-note" class="hint"></p>
+      </form>
+      <section id="schedule">
+        <p id="schedule-meta" class="hint"></p>
+        <div id="schedule-days"></div>
+        <p id="schedule-note" class="hint"></p>
+      </section>
+    </div>
+    <div class="room-program-foot">
       <p id="room-program-error" class="error" role="alert"></p>
       <div class="room-program-actions">
-        <button id="room-program-add" type="button" data-i18n="roomProgram.add"></button>
-        <button id="room-program-close" type="button" data-i18n="common.cancel"></button>
-        <button type="submit" class="primary" data-i18n="roomProgram.save"></button>
+        <button id="room-program-cloud" type="button"></button>
+        <button id="room-program-close" type="button" data-free="true"></button>
+        <button id="room-program-save" type="submit" form="room-program-form" class="primary" data-i18n="roomProgram.save"></button>
       </div>
-    </form>
-  </dialog>
-  <dialog id="schedule" aria-labelledby="schedule-title">
-    <h2 id="schedule-title" data-i18n="schedule.title">Programme</h2>
-    <p id="schedule-meta" class="hint"></p>
-    <div id="schedule-days"></div>
-    <p id="schedule-note" class="hint"></p>
-    <form method="dialog"><button id="schedule-close" class="primary" data-free="true" data-i18n="common.close">Fermer</button></form>
+    </div>
   </dialog>
   <dialog id="traffic" aria-labelledby="traffic-title">
     <h2 id="traffic-title" data-i18n="traffic.title">Communications</h2>

@@ -38,6 +38,7 @@ export class Failover extends EventEmitter {
   // A tado° login ends any local driving and closes the local period: it can now be reconciled.
   async cloudSession(at = this.now()) {
     if (this.mode === 'local') await this.leaveLocal();
+    await this.resources().autopilot.clearFixed();
     this.mode = 'cloud';
     await this.resources().period.end(at);
   }
@@ -69,6 +70,7 @@ export class Failover extends EventEmitter {
     autopilot.outage = false; autopilot.stop();
     this.outage = null;
     await local.close();
+    await autopilot.clearFixed();
     if (this.cloudConnected()) {
       this.mode = 'cloud';
       await period.end(at);
