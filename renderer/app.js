@@ -725,6 +725,12 @@ function drawRooms() {
       }
       buttons.append(button);
     }
+    if (!localMode && room.type === 'HEATING' && room.controllable) {
+      const program = node('button', t('roomProgram.title'));
+      program.type = 'button';
+      program.addEventListener('click', () => run(() => showRoomProgram(room)));
+      buttons.append(program);
+    }
     back.addEventListener('submit', event => { event.preventDefault(); send('set'); });
     // Cancelling: nothing is sent, the form gets back the room's values.
     const cancel = () => { card.resetHold(); span.reset(); flipCard(card, false); };
@@ -914,6 +920,81 @@ function renderSchedule(room, schedule) {
   const when = new Date(schedule.readAt).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' });
   $('schedule-note').textContent = schedule.source === 'copy' ? t('schedule.copyNote', { when }) : t('schedule.tadoNote', { when });
 }
+
+const programDays = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+const programSlots = $('room-program-slots');
+let programFor = null;
+$('room-program').addEventListener('close', () => { programFor = null; });
+$('room-program-close').addEventListener('click', () => $('room-program').close());
+$('room-program-add').addEventListener('click', () => addProgramSlot());
+function addProgramSlot(slot = { days: [1, 2, 3, 4, 5], start: '07:00', end: '09:00', celsius: 20, delta: null }) {
+  const block = node('fieldset', undefined, 'room-program-slot');
+  block.append(node('legend', t('roomProgram.slot')));
+  const days = node('div', undefined, 'room-program-days');
+  for (const index of [1, 2, 3, 4, 5, 6, 0]) {
+    const label = node('label');
+    const toggle = node('input');
+    toggle.type = 'checkbox';
+    toggle.value = String(index);
+    toggle.checked = slot.days.includes(index);
+    label.append(toggle, document.createTextNode(t('schedule.day.' + programDays[index])));
+    days.append(label);
+  }
+  block.append(days);
+  const fields = node('div', undefined, 'room-program-fields');
+  for (const [name, type, value] of [
+    ['start', 'time', slot.start], ['end', 'time', slot.end], ['celsius', 'number', slot.celsius], ['delta', 'number', slot.delta],
+  ]) {
+    const label = node('label', t('roomProgram.' + name));
+    const input = node('input');
+    input.type = type; input.name = name;
+    input.value = value ?? ''; input.required = name !== 'delta';
+    if (type === 'number') {
+      input.step = name === 'delta' ? '0.1' : 'any';
+      input.min = name === 'delta' ? '0.1' : '5';
+      input.max = name === 'delta' ? '5' : '30';
+    }
+    label.append(input);
+    fields.append(label);
+  }
+  const remove = node('button', t('roomProgram.remove'));
+  remove.type = 'button';
+  remove.addEventListener('click', () => block.remove());
+  fields.append(remove);
+  block.append(fields);
+  if (programSlots.childElementCount < 48) programSlots.append(block);
+}
+async function showRoomProgram(room) {
+  const { id, generation } = activeHome;
+  const { slots, timeZone } = await call('roomProgramGet', id, generation, room.id);
+  programFor = { id, generation, room: room.id };
+  $('room-program-title').textContent = t('roomProgram.title') + ' · ' + roomName(room);
+  $('room-program-note').textContent = t('roomProgram.note', { timeZone });
+  $('room-program-error').textContent = '';
+  programSlots.replaceChildren();
+  slots.forEach(addProgramSlot);
+  $('room-program').showModal();
+}
+$('room-program-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!programFor) return;
+  const { id, generation, room } = programFor;
+  void run(async () => {
+    $('room-program-error').textContent = '';
+    const slots = [...programSlots.children].map(block => ({
+      days: [...block.querySelectorAll('input[type="checkbox"]:checked')].map(input => Number(input.value)),
+      start: block.querySelector('[name="start"]').value, end: block.querySelector('[name="end"]').value,
+      celsius: block.querySelector('[name="celsius"]').valueAsNumber,
+      delta: block.querySelector('[name="delta"]').valueAsNumber || null,
+    }));
+    try {
+      const result = await call('roomProgramSet', id, generation, room, slots);
+      if (result.applied) { $('room-program').close(); say(t('roomProgram.saved')); }
+    } catch (error) {
+      if (error.message !== 'STALE') $('room-program-error').textContent = errorText(error);
+    }
+  });
+});
 
 function homeIcon(paths) {
   const svg = svgNode('svg', { viewBox: '0 0 24 24', class: 'home-icon', 'aria-hidden': 'true' });

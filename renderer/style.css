@@ -472,3 +472,14 @@ body.wide .statusbar { padding-left: 5%; padding-right: max(184px, 5%); }
 .traffic-part { margin: 8px 0 2px; font-weight: 600; }
 .traffic-row pre { margin: 0; padding: 8px 10px; max-height: 260px; overflow: auto; border-radius: 8px; background: var(--neutral-bg-2); font-size: 12px; }
 #traffic-open { justify-self: start; }
+
+/* Weekly cloud schedule editor. */
+#room-program { width: min(46rem, 92vw); max-height: 85vh; }
+.room-program-slot { margin: .7rem 0; padding: .6rem; }
+.room-program-days, .room-program-fields, .room-program-actions {
+  display: flex; flex-wrap: wrap; gap: .5rem .85rem; align-items: end;
+}
+.room-program-days { margin-bottom: .6rem; }
+.room-program-days label { display: flex; align-items: center; gap: .25rem; }
+.room-program-fields label { display: grid; gap: .2rem; }
+.room-program-fields input { max-width: 8rem; }

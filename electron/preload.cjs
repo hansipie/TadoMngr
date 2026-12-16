@@ -46,5 +46,7 @@ contextBridge.exposeInMainWorld('tado', Object.freeze({
     invoke('command', homeId, generation, roomId, command),
   homeAction: (homeId, generation, kind) => invoke('homeAction', homeId, generation, kind),
   identify: (homeId, generation, serial) => invoke('identify', homeId, generation, serial),
+  roomProgramGet: (home, generation, id) => invoke('roomProgramGet', home, generation, id),
+  roomProgramSet: (home, generation, id, slots) => invoke('roomProgramSet', home, generation, id, slots),
   schedule: (homeId, generation, roomId) => invoke('schedule', homeId, generation, roomId),
 }));
