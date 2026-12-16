@@ -2,6 +2,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { fit, UNMAPPED_HOME } from './local.mjs';
 import { temperature } from './settings.mjs';
 import { ProtocolError } from './transport.mjs';
+import { roomProgram } from './room-program.mjs';
 
 /* Local autopilot: runs while Tado° Manager drives the bridge over HomeKit and applies the copied tado° programmes
    or keeps selected rooms within their temperature ranges. Window detection can pause either mode,
@@ -17,7 +18,7 @@ import { ProtocolError } from './transport.mjs';
 
 // enabled: run copied programmes in local mode. failover: take over when internet is cut.
 export const DEFAULTS = Object.freeze({ enabled: false, failover: false, away: false, awayCelsius: 16, openWindow: false, safetySetpoint: true,
-  ranges: Object.freeze({}), deltas: Object.freeze({}) });
+  ranges: Object.freeze({}), programs: Object.freeze({}), deltas: Object.freeze({}) });
 // A range is set as a temperature (the room's card) plus or minus a delta (the settings, per room).
 export const DEFAULT_DELTA = 0.5;
 export const validDelta = delta => Number.isFinite(delta) && delta >= 0.1 && delta <= 5 && Math.abs(delta * 10 - Math.round(delta * 10)) < 1e-6;
@@ -62,11 +63,16 @@ export function validSettings(value) {
       ...(home === UNMAPPED_HOME ? { serial: range.serial } : {}),
       ...(['CLASSIC', 'LINE_X'].includes(range.generation) ? { generation: range.generation } : {}) };
   }
+  const programs = {};
+  for (const [key, program] of Object.entries(v.programs ?? {}).slice(0, 100)) {
+    if (!/^[1-9]\d*:[1-9]\d*$/.test(key) || !['CLASSIC', 'LINE_X'].includes(program?.generation)) continue;
+    try { programs[key] = { ...roomProgram(program), generation: program.generation }; } catch { /* ignore invalid saved rules */ }
+  }
   const deltas = Object.fromEntries(Object.entries(v.deltas ?? {})
     .filter(([key, delta]) => /^\d+:\d+$/.test(key) && validDelta(delta)));
   return { enabled: v.enabled === true, failover: v.failover === true, away: v.away === true, openWindow: v.openWindow === true,
     safetySetpoint: v.safetySetpoint !== false,
-    ranges, deltas,
+    ranges, programs, deltas,
     awayCelsius: Number.isFinite(v.awayCelsius) && v.awayCelsius >= 5 && v.awayCelsius <= 20
       ? Math.round(v.awayCelsius * 2) / 2 : DEFAULTS.awayCelsius };
 }
@@ -174,11 +180,31 @@ export class Autopilot {
     if (range !== null && home === UNMAPPED_HOME && !serial) throw new ProtocolError('ROOM_NOT_CONTROLLABLE');
     const key = roomKey(home, room.id);
     return this.#update(settings => {
+      if (range && settings.programs?.[key]) throw new ProtocolError('PROGRAM_RANGE_CONFLICT');
       const ranges = { ...settings.ranges };
       if (range === null) delete ranges[key];
       else ranges[key] = { min: range.min, max: range.max, ...(serial ? { serial } : {}),
         ...(generation ? { generation } : {}) };
       return { ...settings, ranges };
+    }, key);
+  }
+
+  updateProgram(home, room, program, generation) {
+    const value = program === null ? null : roomProgram(program);
+    if (value) {
+      if (!room?.controllable || room.type !== 'HEATING') throw new ProtocolError('ROOM_NOT_CONTROLLABLE');
+      for (const { celsius, delta } of value.slots) {
+        temperature(celsius, room.scale);
+        if (delta !== null) validateRoomRange(rangeAround(celsius, delta), room);
+      }
+    }
+    const key = roomKey(home, room.id);
+    return this.#update(settings => {
+      if (value && settings.ranges[key]) throw new ProtocolError('PROGRAM_RANGE_CONFLICT');
+      const programs = { ...settings.programs };
+      if (value) programs[key] = { ...value, generation };
+      else delete programs[key];
+      return { ...settings, programs };
     }, key);
   }
 
@@ -224,8 +250,10 @@ export class Autopilot {
   noteManual(homeId, roomId) {
     const key = roomKey(homeId, roomId);
     const state = this.#rooms.get(key);
+    const slotKey = this.local.timedSlot?.(key, null, this.now())?.key;
     this.#rooms.set(key, { ...state, pending: null, sent: null, hold: true, manualPhase: state?.phase ?? 'next',
-      manualUntil: this.now() + MANUAL_MS, ...(state?.rangeStatus ? { rangeStatus: 'manual' } : {}) });
+      manualUntil: this.now() + MANUAL_MS, manualSlot: slotKey,
+      slotKey: slotKey ?? state?.slotKey, ...(state?.rangeStatus ? { rangeStatus: 'manual' } : {}) });
   }
 
   async tick({ refresh = false } = {}) {
@@ -254,13 +282,15 @@ export class Autopilot {
           if (!active()) return;
           const key = roomKey(home.id, room.id);
           const configured = this.settings.ranges[key];
-          const range = configured && (!this.outage || this.settings.failover)
+          const slot = this.local.timedSlot?.(key, room, now);
+          const range = slot && slot.delta !== null ? rangeAround(slot.celsius, slot.delta) : configured && (!this.outage || this.settings.failover)
             && (!configured.serial || configured.serial === room.devices?.[0]?.serial) ? configured : null;
-          if (range) { seenRanges.add(key); applied[room.id] = { min: range.min, max: range.max }; }
-          const drive = !!range || this.programmes;
+          if (range) { seenRanges.add(key); applied[room.id] = { min: range.min, max: range.max,
+            ...(slot ? { until: now + this.local.slotSeconds(key, slot.key, now) * 1000 } : {}) }; }
+          const drive = !!slot || !!range || this.programmes;
           const windowOpen = drive && this.#window(key, room, now);
           flags[room.id] = { away: drive && this.settings.away, window: windowOpen };
-          if (range || (drive && room.controllable)) await this.#apply(home.id, room, key, range, windowOpen, now, active);
+          if (range || (drive && room.controllable)) await this.#apply(home.id, room, key, range, windowOpen, now, active, slot);
         }
         if (!active()) return;
         await this.history?.record(home.id, rooms, flags, now).catch(() => {});
@@ -295,9 +325,16 @@ export class Autopilot {
     return false;
   }
 
-  async #apply(homeId, room, key, range, windowOpen, now, active) {
+  async #apply(homeId, room, key, range, windowOpen, now, active, slot) {
+    if (slot && this.#rooms.get(key)?.slotKey !== slot.key) this.#rooms.delete(key);
     const state = this.#rooms.get(key) ?? { decision: null, pending: null, hold: false };
     this.#rooms.set(key, state);
+    if (slot) {
+      state.slotKey = slot.key;
+      // Do not replace an overlay from the thermostat, another app, or a previous process.
+      if (state.manualSlot === slot.key || this.local.hasOtherOverride(room, key, now)) return;
+      if (room.away) { await this.#release(homeId, room, key, state, active); return; }
+    }
     let rangeWant = null;
     if (range) {
       if (!room.controllable || !Number.isFinite(room.current) || !validRangeForRoom(range, room)) {
@@ -321,7 +358,8 @@ export class Autopilot {
     }
     const manual = range && !!state.manualPhase;
     const manualNeedsFrost = manual && room.power === 'OFF' && room.current < FROST.below;
-    const want = decide(room, { settings: this.settings, windowOpen,
+    const input = slot && !range ? { ...room, program: { power: 'ON', celsius: slot.celsius } } : room;
+    const want = decide(input, { settings: this.settings, windowOpen,
       range: manualNeedsFrost ? { power: 'OFF' } : rangeWant });
     if (!want) return;
     if (range && want.power === 'ON') want.celsius = fit(room.scale, want.celsius);
@@ -334,14 +372,14 @@ export class Autopilot {
       if (held) return;
     } else {
       if (state.hold) { Object.assign(state, { decision, pending: null, hold: false }); return; }
-      if (state.decision === decision && state.pending === null) return;
+      if (!slot && state.decision === decision && state.pending === null) return;
     }
     if (state.decision !== decision) state.pending = null;
     state.decision = decision;
     const command = `${want.power}|${want.celsius}`;
     const failures = range ? state.failures ??= new Map() : null;
     const heatMode = !range || want.power === 'OFF' || !room.homekitMode || room.homekitMode === 'HEAT';
-    if (heatMode && same(room, want) && (!range || (this.local.rangeMatches?.(room, now) ?? true))) {
+    if (heatMode && same(room, want) && (!(range || slot) || (this.local.rangeMatches?.(room, now, slot, key) ?? true))) {
       state.pending = null;
       failures?.delete(command);
       return;
@@ -353,8 +391,8 @@ export class Autopilot {
     }
     try {
       // Where the reading does not tell the presence (tado° X), it is asked for only before a command.
-      if (range && await this.local.away?.(homeId)) { state.rangeStatus = 'away'; return; }
-      const sent = await this.local.setRoom(homeId, room.id, want, current => active() && this.#rooms.get(key) === state
+      if ((range || slot) && await this.local.away?.(homeId)) { state.rangeStatus = 'away'; return; }
+      const sent = await this.local.setRoom(homeId, room.id, slot ? { ...want, slot } : want, current => active() && this.#rooms.get(key) === state
         && (!range?.serial || current?.devices?.[0]?.serial === range.serial));
       if (!sent) return;
       // The window pause replaced the manual setting: the range takes over again afterwards.

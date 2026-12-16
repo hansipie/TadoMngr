@@ -1,10 +1,12 @@
 import { Autopilot } from './autopilot.mjs';
 import { ProtocolError } from './transport.mjs';
+import { activeRoomSlot, slotLeaseSeconds } from './room-program.mjs';
 
 const MINUTE = 60000;
 export const CLOUD_RANGE_INTERVAL = 15 * MINUTE;
 const LOW_QUOTA_INTERVAL = 30 * MINUTE;
 const LEASE_SECONDS = 5400;
+const SLOT_SEND_MARGIN = 5;
 // Bridge values older than this are not used: the live feed reads everything at least every 5 minutes.
 const BRIDGE_FRESH = 10 * MINUTE;
 
@@ -21,6 +23,8 @@ export class CloudRanges {
   #interval = CLOUD_RANGE_INTERVAL;
   #presence = new Map();
   #presenceChanged = false;
+  #slots = '';
+  #leases = new Map();
 
   constructor({ client, quota, settings, journal, rangeHistory, connected, homeIds, bridge = () => null, now = Date.now }) {
     // bridge(home): the live feed's { source, updatedAt, rooms }, without any request.
@@ -31,10 +35,17 @@ export class CloudRanges {
       get connected() { return cloud.connected(); },
       homes: () => this.#homes(),
       snapshot: (home, generation) => this.#snapshot(home, generation),
-      setRoom: async (home, room, { power, celsius }, stillNeeded) => {
-        const command = { action: 'set', power, temperature: celsius, mode: 'TIMER', seconds: LEASE_SECONDS };
-        if (!(await this.#write(home, room, command, stillNeeded))) return null;
-        this.#remember(home, room, { power, target: celsius, manual: true, until: this.now() + LEASE_SECONDS * 1000 });
+      setRoom: async (home, room, { power, celsius, slot }, stillNeeded) => {
+        const key = `${home}:${room}`;
+        const program = this.pilot.settings.programs?.[key];
+        const remaining = () => slotLeaseSeconds(program, this.now(), slot.key, LEASE_SECONDS);
+        const seconds = slot ? Math.min(LEASE_SECONDS, remaining() - SLOT_SEND_MARGIN) : LEASE_SECONDS;
+        if (seconds < 60) return null;
+        const command = { action: 'set', power, temperature: celsius, mode: 'TIMER', seconds };
+        if (!(await this.#write(home, room, command, () => stillNeeded() && (!slot || remaining() >= seconds)))) return null;
+        const until = this.now() + seconds * 1000;
+        if (slot) this.#leases.set(key, { power, celsius, until });
+        this.#remember(home, room, { power, target: celsius, manual: true, until });
         return { power, celsius };
       },
       release: async (home, room, stillNeeded) => {
@@ -42,22 +53,52 @@ export class CloudRanges {
         if (sent) this.#remember(home, room, { manual: false, until: null });
         return sent;
       },
+      slotSeconds: (key, slot, now) => slotLeaseSeconds(this.pilot.settings.programs[key], now, slot, LEASE_SECONDS),
+      timedSlot: (key, _room, now) => activeRoomSlot(this.pilot.settings.programs?.[key], now),
+      hasOtherOverride: (room, key, now) => {
+        if (!room.manual || (Number.isFinite(room.until) && room.until <= now)) return false;
+        const lease = this.#leases.get(key);
+        return !lease || !Number.isFinite(room.until) || Math.abs(lease.until - room.until) > MINUTE
+          || lease.power !== room.power || (lease.power === 'ON' && lease.celsius !== room.target);
+      },
       away: home => this.#away(home),
-      rangeMatches: (room, time) => !!room.manual && room.until > time + this.#margin(room) + MINUTE,
+      rangeMatches: (room, time, slot, key) => {
+        if (!room.manual) return false;
+        const minimum = this.#margin(room) + MINUTE;
+        const limit = slot ? Math.min(minimum, slotLeaseSeconds(this.pilot.settings.programs[key], time, slot.key, LEASE_SECONDS) * 1000
+          - (SLOT_SEND_MARGIN + 2) * 1000) : minimum;
+        return room.until > time + limit;
+      },
     } });
   }
 
-  get configured() { return Object.keys(this.pilot.settings.ranges).length > 0; }
-  get ready() { return this.configured && this.connected() && (this.#readDue() || this.#bridged()); }
+  #activeSlots() {
+    return Object.entries(this.pilot.settings.programs ?? {}).flatMap(([key, program]) => {
+      const slot = activeRoomSlot(program, this.now());
+      return slot ? [`${key}=${slot.key}`] : [];
+    }).join(';');
+  }
+  #configuredRooms() { return { ...this.pilot.settings.programs, ...this.pilot.settings.ranges }; }
+  #selectedRooms() {
+    return Object.entries(this.#configuredRooms()).filter(([key]) =>
+      this.pilot.settings.ranges[key] || activeRoomSlot(this.pilot.settings.programs?.[key], this.now()));
+  }
+  get configured() { return Object.keys(this.#configuredRooms()).length > 0; }
+  get ready() {
+    const slots = this.#activeSlots();
+    return this.configured && this.connected() && (slots !== this.#slots
+      ? this.now() >= this.#blocked
+      : this.#selectedRooms().length > 0 && (this.#readDue() || this.#bridged()));
+  }
   status() {
     return { ...this.pilot.status(), running: this.configured && this.connected(), bridge: this.connected() && this.#bridged() };
   }
   load() { return this.pilot.load(); }
-  stop() { this.#readSoon(); this.#cache.clear(); this.pilot.stop(); }
+  stop() { this.#readSoon(); this.#slots = ''; this.#cache.clear(); this.#leases.clear(); this.pilot.stop(); }
   // Away or home was just chosen in the app: apply it at the next minute instead of the next reading.
   presenceChanged() { this.#readSoon(); this.#presenceChanged = true; }
   noteManual(home, room) {
-    if (!this.pilot.settings.ranges[`${home}:${room}`]) return;
+    if (!this.#configuredRooms()[`${home}:${room}`]) return;
     // The remembered setting no longer holds.
     if (this.#bridged()) this.#readSoon();
     this.pilot.noteManual(home, room);
@@ -83,7 +124,8 @@ export class CloudRanges {
   // Every configured room has a recent bridge temperature and a tado° reading to complete it.
   #bridged() {
     const homes = new Map();
-    return this.configured && Object.entries(this.pilot.settings.ranges).every(([key, { generation }]) => {
+    const selected = this.#selectedRooms();
+    return selected.length > 0 && selected.every(([key, { generation }]) => {
       const [home, room] = key.split(':').map(Number);
       if (generation !== 'CLASSIC' || !this.#cache.has(home)) return false;
       if (!homes.has(home)) homes.set(home, this.#temperatures(home));
@@ -112,7 +154,7 @@ export class CloudRanges {
   async #homes() {
     const ids = await this.homeIds();
     const selected = new Map();
-    for (const [key, { generation }] of Object.entries(this.pilot.settings.ranges)) {
+    for (const [key, { generation }] of this.#selectedRooms()) {
       const id = Number(key.split(':')[0]);
       if (generation && ids.includes(id)) selected.set(id, { id, generation });
     }
@@ -143,7 +185,7 @@ export class CloudRanges {
 
   // Classic readings already give the presence. tado° X needs one request, at most once per pass and home.
   async #away(home) {
-    const x = Object.entries(this.pilot.settings.ranges)
+    const x = Object.entries(this.#configuredRooms())
       .some(([key, range]) => key.startsWith(`${home}:`) && range.generation === 'LINE_X');
     if (!x) {
       // Decided from the bridge alone: read tado° before the command, once per pass.
@@ -161,7 +203,7 @@ export class CloudRanges {
   }
 
   async #write(home, room, command, stillNeeded) {
-    const generation = this.pilot.settings.ranges[`${home}:${room}`]?.generation;
+    const generation = this.#configuredRooms()[`${home}:${room}`]?.generation;
     if (!generation || !this.connected() || !stillNeeded()) return false;
     let sent = false;
     this.quota.begin('commandes');
@@ -180,7 +222,10 @@ export class CloudRanges {
     if (!this.configured || !this.connected() || (!force && !this.ready)) return;
     const { limit, blockedUntil } = this.quota.status();
     this.#interval = limit > 200 ? CLOUD_RANGE_INTERVAL : LOW_QUOTA_INTERVAL;
-    this.#full = force || this.#readDue();
+    const slots = this.#activeSlots();
+    this.#full = force || slots !== this.#slots || this.#readDue();
+    this.#slots = slots;
+    if (!this.#selectedRooms().length) return;
     if (this.#full) { this.#last = this.now(); this.#blocked = blockedUntil ?? 0; }
     this.#fresh.clear();
     this.#presence.clear();

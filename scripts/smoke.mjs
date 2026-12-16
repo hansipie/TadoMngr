@@ -46,15 +46,24 @@ try {
       return [document.documentElement.lang, document.getElementById('about-open').getAttribute('aria-label'), document.getElementById('login').textContent,
         document.getElementById('language').textContent, (await window.tado.language()).value.language]; })(),
     // The page's scripts share one global scope: a name declared twice stops a whole script. One function of each.
+    programEditor: (() => {
+      addProgramSlot();
+      const slots = document.querySelectorAll('#room-program-slots fieldset');
+      return [slots.length, slots[0].querySelectorAll('input[type="checkbox"]:checked').length,
+        slots[0].querySelector('input[name="delta"]').value];
+    })(),
+    unauthorizedProgram: await window.tado.roomProgramSet(42, 'CLASSIC', 7, []),
     scripts: [typeof renderRooms, typeof updateHistoryCost, typeof renderQuota]
   }))()`);
+  assert.deepEqual(result.programEditor, [1, 5, '']);
+  assert.equal(result.unauthorizedProgram.error.code, 'NOT_CONNECTED');
   assert.equal(result.title, 'Tado° Manager');
   assert.equal(result.heading, 'Tado° Manager');
   assert.equal(result.loginVisible, true);
   assert.equal(result.nodeAvailable, false);
   assert.deepEqual(result.bridge, ['about', 'autopilot', 'autopilotDelta', 'autopilotRange', 'autopilotSet', 'background', 'backgroundSet', 'command', 'connectivity', 'copySchedules', 'deviceStart', 'deviceWait', 'estimate', 'featureRead', 'featureWrite',
     'history', 'homeAction', 'homes', 'identify', 'language', 'languageSet', 'live', 'localDiscover', 'localForget', 'localPair', 'localStart', 'localStatus', 'login', 'logout', 'onEvent', 'quota',
-    'reconcile', 'reconcileDone', 'schedule', 'setReserve', 'snapshot', 'startup', 'status', 'theme', 'themeSet', 'traffic', 'trafficDetail']);
+    'reconcile', 'reconcileDone', 'roomProgramGet', 'roomProgramSet', 'schedule', 'setReserve', 'snapshot', 'startup', 'status', 'theme', 'themeSet', 'traffic', 'trafficDetail']);
   assert.equal(result.aboutButton, result.languageDefault === 'fr' ? 'À propos' : 'About');
   assert.ok(['en', 'fr'].includes(result.languageDefault));
   assert.equal(result.languageInvalid.ok, false);

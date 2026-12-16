@@ -24,6 +24,20 @@
     <p><span data-i18n="about.credit">Crédit :</span> <strong id="about-credit">ansicode</strong></p>
     <form method="dialog"><button id="about-close" class="primary" data-free="true" data-i18n="common.close">Fermer</button></form>
   </dialog>
+  <dialog id="room-program" aria-labelledby="room-program-title">
+    <h2 id="room-program-title"></h2>
+    <p id="room-program-note" class="hint"></p>
+    <form id="room-program-form">
+      <div id="room-program-slots"></div>
+      <p class="hint" data-i18n="roomProgram.empty"></p>
+      <p id="room-program-error" class="error" role="alert"></p>
+      <div class="room-program-actions">
+        <button id="room-program-add" type="button" data-i18n="roomProgram.add"></button>
+        <button id="room-program-close" type="button" data-i18n="common.cancel"></button>
+        <button type="submit" class="primary" data-i18n="roomProgram.save"></button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="schedule" aria-labelledby="schedule-title">
     <h2 id="schedule-title" data-i18n="schedule.title">Programme</h2>
     <p id="schedule-meta" class="hint"></p>

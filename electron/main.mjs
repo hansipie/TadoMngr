@@ -671,6 +671,7 @@ async function dispatch(action, args) {
     return { ...autopilot.status(), cloud, active: failover.mode === 'local',
       journal: await (cloud ? cloudJournal : journal).list({ limit: 30 }) };
   }
+  if (action === 'roomProgramGet' || action === 'roomProgramSet') return editRoomProgram(action, ...args);
   if (action === 'autopilotSet') return autopilotSet(args[0]);
   if (action === 'autopilotRange') return autopilotRange(...args);
   if (action === 'autopilotDelta') return autopilotDelta(...args);
@@ -835,7 +836,7 @@ async function dispatch(action, args) {
       const applied = await client.homeAction(home, generation, kind);
       if (kind === 'away' || kind === 'home') cloudRanges?.presenceChanged();
       else {
-        for (const key of Object.keys(cloudRanges?.pilot.settings.ranges ?? {})) {
+        for (const key of Object.keys({ ...cloudRanges?.pilot.settings.ranges, ...cloudRanges?.pilot.settings.programs })) {
           const [configuredHome, room] = key.split(':').map(Number);
           if (configuredHome === home) cloudRanges.noteManual(home, room);
         }
@@ -936,6 +937,40 @@ async function autopilotDelta(home, roomId, delta) {
     await autopilot.updateDelta(home, roomId, delta);
     await cloudRanges.pilot.updateDelta(home, roomId, delta);
     if (existing) await (cloud ? cloudRanges.tick({ force: true }) : autopilot.tick({ refresh: true }));
+    return { applied: true };
+  } finally { busy = false; }
+}
+
+// Weekly slots are a cloud overlay, separate from the native schedule and the HomeKit copy.
+async function editRoomProgram(action, home, generation, id, slots) {
+  if (!Number.isSafeInteger(home) || home <= 0 || !Number.isSafeInteger(id) || id <= 0
+      || !['CLASSIC', 'LINE_X'].includes(generation)) throw new ProtocolError('INVALID_PARAMETER');
+  if (failover.mode !== 'cloud' || !auth.connected) throw new ProtocolError('NOT_CONNECTED');
+  if (busy || loginActive) throw new ProtocolError('BUSY');
+  busy = true;
+  try {
+    pairing();
+    if (!(await auth.homeIds()).includes(home)) throw new ProtocolError('HOME_NOT_ALLOWED');
+    const pilot = cloudRanges.pilot, key = `${home}:${id}`;
+    const room = client.cachedRoom(home, generation, id);
+    if (!room?.controllable || room.type !== 'HEATING') throw new ProtocolError('ROOM_NOT_CONTROLLABLE');
+    const saved = pilot.settings.programs?.[key];
+    const timeZone = saved?.timeZone || client.homeTimeZone(home) || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (action === 'roomProgramGet') return { timeZone, slots: saved?.generation === generation ? saved.slots : [] };
+
+    if (!Array.isArray(slots)) throw new ProtocolError('INVALID_ROOM_PROGRAM');
+    if (!slots.length && !saved) return { applied: true };
+    if (slots.length && pilot.settings.ranges[key]) throw new ProtocolError('PROGRAM_RANGE_CONFLICT');
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'warning', buttons: [t('button.cancel'), t('button.confirm')], defaultId: 0, cancelId: 0,
+      title: t('roomProgram.title'), message: t(slots.length ? 'roomProgram.confirm' : 'roomProgram.confirmRemove', { room: room.name }),
+      detail: t('roomProgram.note', { timeZone }),
+    });
+    if (response !== 1) return { cancelled: true };
+    if (failover.mode !== 'cloud' || !auth.connected) throw new ProtocolError('NOT_CONNECTED');
+    await pilot.updateProgram(home, room, slots.length ? { timeZone, slots } : null, generation);
+    await cloudRanges.tick({ force: true });
+    if (slots.length) void watch();
     return { applied: true };
   } finally { busy = false; }
 }

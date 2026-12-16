@@ -22,7 +22,8 @@ export class RangeHistory {
   async record(homeId, ranges, at = Date.now(), holdMs = EVERY) {
     if (!Number.isSafeInteger(homeId) || homeId < 0) return false;
     const r = Object.entries(ranges ?? {})
-      .map(([id, range]) => ({ i: Number(id), lo: range?.min, hi: range?.max }))
+      .map(([id, range]) => ({ i: Number(id), lo: range?.min, hi: range?.max,
+        ...(Number.isFinite(range?.until) ? { u: range.until } : {}) }))
       .filter(s => Number.isSafeInteger(s.i) && Number.isFinite(s.lo) && Number.isFinite(s.hi) && s.lo < s.hi)
       .sort((a, b) => a.i - b.i);
     const key = JSON.stringify(r);
@@ -59,12 +60,14 @@ export class RangeHistory {
     samples.forEach((s, n) => {
       const end = Math.min(samples[n + 1]?.at ?? s.u, s.u, to, now);
       if (end <= s.at) return;
-      for (const { i, lo, hi } of s.r) {
+      for (const { i, lo, hi, u } of s.r) {
+        const to = Number.isFinite(u) ? Math.min(end, u) : end;
+        if (to <= s.at) continue;
         if (!Number.isSafeInteger(i) || !Number.isFinite(lo) || !Number.isFinite(hi)) continue;
         const list = rooms[i] ??= [];
         const prev = list.at(-1);
-        if (prev && prev.to === s.at && prev.min === lo && prev.max === hi) prev.to = end;
-        else list.push({ from: s.at, to: end, min: lo, max: hi });
+        if (prev && prev.to === s.at && prev.min === lo && prev.max === hi) prev.to = to;
+        else list.push({ from: s.at, to, min: lo, max: hi });
       }
     });
     return rooms;

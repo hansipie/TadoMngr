@@ -221,3 +221,50 @@ test('cloud range polling protects the manual reserve and resumes when the quota
   await f.cloud.tick();
   assert.equal(f.reads.length, 2);
 });
+
+test('weekly cloud slots apply fixed targets or ranges and expire before handing back to tado°', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  f.room.current = 19;
+  await f.cloud.pilot.updateProgram(42, f.room, { timeZone: 'UTC', slots: [
+    { days: [4], start: '00:01', end: '00:20', celsius: 17, delta: null },
+    { days: [4], start: '00:20', end: '01:00', celsius: 20.5, delta: 0.5 },
+  ] }, 'CLASSIC');
+  await f.cloud.tick();
+  assert.deepEqual(f.reads, []);
+  f.advance(1);
+  await f.cloud.tick();
+  assert.equal(f.writes[0][3].temperature, 17);
+  assert.equal(f.writes[0][3].seconds, 1135);
+  f.advance(15);
+  await f.cloud.tick();
+  assert.equal(f.writes.length, 1, 'do not renew an overlay already ending at the slot boundary');
+  f.advance(4);
+  Object.assign(f.room, { manual: false, until: null });
+  await f.cloud.tick();
+  assert.equal(f.writes[1][3].temperature, 21, 'below the new lower threshold, heat immediately on the transition');
+  assert.equal(f.writes[1][3].seconds, 2395);
+  f.advance(40);
+  Object.assign(f.room, { manual: false, until: null });
+  await f.cloud.tick();
+  assert.equal(f.cloud.ready, false);
+  assert.equal(f.writes.length, 2, 'no commands outside a slot, tado° handles its own schedule');
+});
+
+test('weekly cloud slots respect existing manual overrides and do nothing while away', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateProgram(42, f.room, { timeZone: 'UTC', slots: [
+    { days: [4], start: '00:00', end: '01:00', celsius: 20, delta: null },
+  ] }, 'CLASSIC');
+  Object.assign(f.room, { manual: true, until: null, target: 22 });
+  await f.cloud.tick();
+  assert.deepEqual(f.writes, []);
+  Object.assign(f.room, { manual: false, away: true });
+  await f.cloud.tick({ force: true });
+  assert.deepEqual(f.writes, []);
+  Object.assign(f.room, { away: false });
+  await f.cloud.tick({ force: true });
+  assert.equal(f.writes.length, 1);
+  await assert.rejects(f.cloud.pilot.updateRange(42, f.room, { min: 19, max: 21 }, 'CLASSIC'), { code: 'PROGRAM_RANGE_CONFLICT' });
+});

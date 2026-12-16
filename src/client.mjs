@@ -375,6 +375,8 @@ export class TadoClient {
   }
 
   // Last room map read from the cloud for a classic home; validated again before it is stored.
+  homeTimeZone(homeId) { return this.#timeZones.get(homeId) ?? null; }
+
   zoneMap(homeId) {
     const zones = this.#zoneMaps.get(homeId);
     return zones ? { id: homeId, name: this.#homeNames.get(homeId) ?? '', timeZone: this.#timeZones.get(homeId) ?? null, zones } : null;
