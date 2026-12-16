@@ -4,16 +4,6 @@
 
 This documentation describes the exchanges identified in the **embedded web application** of the tado° APK, not an officially guaranteed API. The Electron interface is an independent implementation. The native Android code and the radio link with the thermostats are not reproduced: Tado° Manager talks to the tado° cloud over HTTPS.
 
-| Item | Identification |
-| --- | --- |
-| File provided | `tado°_10.12.0_APKPure.xapk` |
-| Package and version declared in `manifest.json` | `com.tado`, `10.12.0`, code `1601012001` |
-| SHA-256 of the XAPK | `9356bb7415f459a147797bd5a800d38d71773a4dbccaa09b9474ca466e80f292` |
-| Base APK | `com.tado.apk` |
-| SHA-256 of the base APK | `65abef3439c2a1d15790aff8f6894bdf41e97201385604f8ecd9e8d8d1243717` |
-| Configuration analysed | `assets/www/en/configs/prod/config.js` |
-| Bundle analysed | `assets/www/en/main-SMF5CJRG.js` |
-
 **Observed statically:** OAuth parameters, URL construction, HTTP methods, setpoint transformation, classic/X distinction, retrieval of the homes from the token.
 
 **Adapted or inferred:** direct access to `hops.tado.com` from the proxy prefix `/api/hops.tado.com`, interception of the OAuth callback in an Electron window, security and error-recovery choices.

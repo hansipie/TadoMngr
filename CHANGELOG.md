@@ -2,7 +2,21 @@
 
 All notable changes to Tado° Manager are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-16
+
+### Added
+
+- Weekly schedules per room through the cloud, for classic tado° and tado° X: time slots with a setpoint and, if wanted, a margin, which replace the tado° schedule while Tado° Manager runs. tado° takes over outside the slots.
+- One *Schedule* window per room: the slots to edit, drawn as you type over the tado° schedule, what drives the room now, and *Resume the schedule* when a temperature chosen by hand pauses it. *Back to the cloud schedule* deletes the room's slots, after a confirmation.
+- *Import* and *Export* of a room's schedule, as a JSON file that names neither the home, the room nor the account. An import applies only once saved.
+- *Keep within ±* has a duration, like a fixed temperature: until the next block, for a time, or with no limit. The room then goes back to its schedule.
+
+### Changed
+
+- The settings of a room open on what is in force, named at the top: the tado° schedule, the slot of the Tado° Manager schedule with its margin, or the command set by hand with the time it has left.
+- In local mode, the duration chosen on the card now applies to a fixed temperature too: Tado° Manager holds it and goes back to the schedule at the end, instead of following the room's setting in tado°. It must be running at that time.
+- The margin of each room is set on its card, no longer in the settings.
+- A single *Schedule* button on each card replaces the split one, and *Close* replaces *Cancel*.
 
 ### Fixed
 
@@ -90,7 +104,7 @@ First published release.
 - Takeover of the data from the former MyTado app.
 - Installable packages for Linux, Windows and macOS, with their SHA-256 checksums.
 
-[Unreleased]: https://github.com/hansipie/TadoMngr/compare/v1.3.0...HEAD
+[1.4.0]: https://github.com/hansipie/TadoMngr/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/hansipie/TadoMngr/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/hansipie/TadoMngr/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/hansipie/TadoMngr/compare/v1.1.1...v1.2.0
