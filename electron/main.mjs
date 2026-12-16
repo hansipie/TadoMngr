@@ -13,8 +13,10 @@ import { HomeKitLink, localAddress, port as hapPort } from '../src/homekit.mjs';
 import { PairingStore } from '../src/pairing-store.mjs';
 import { SessionStore } from '../src/session-store.mjs';
 import { LocalClient } from '../src/local.mjs';
-import { Autopilot, SettingsFile, validateRoomRange, rangeAround, recentred, validDelta, validRangeForRoom } from '../src/autopilot.mjs';
-import { CloudRanges } from '../src/cloud-ranges.mjs';
+import { Autopilot, SettingsFile, validateRoomRange, rangeAround, validDelta, liveRange, checkRoomProgram } from '../src/autopilot.mjs';
+import { CloudRanges, LeaseFile } from '../src/cloud-ranges.mjs';
+import { nextSlotChange } from '../src/room-program.mjs';
+import { programFileName, readProgram, writeProgram } from '../src/program-file.mjs';
 import { Journal } from '../src/journal.mjs';
 import { Failover } from '../src/failover.mjs';
 import { LocalPeriod, Monitor, PROBE_HOST, tlsProbe } from '../src/connectivity.mjs';
@@ -136,6 +138,7 @@ function pairing() {
   cloudJournal ??= new Journal({ file: path.join(data, 'cloud-range-journal.jsonl') });
   cloudRanges ??= new CloudRanges({ client, quota, journal: cloudJournal, rangeHistory,
     settings: new SettingsFile({ file: path.join(data, 'cloud-ranges.json') }),
+    leaseFile: new LeaseFile({ file: path.join(data, 'cloud-leases.json') }),
     connected: () => !quitting && failover.mode === 'cloud' && auth.connected,
     homeIds: () => auth.homeIds(), bridge: home => liveRooms(home) });
   period ??= new LocalPeriod({ file: path.join(data, 'local-period.json') });
@@ -672,9 +675,10 @@ async function dispatch(action, args) {
       journal: await (cloud ? cloudJournal : journal).list({ limit: 30 }) };
   }
   if (action === 'roomProgramGet' || action === 'roomProgramSet') return editRoomProgram(action, ...args);
+  if (action === 'roomProgramExport') return exportProgram(...args);
+  if (action === 'roomProgramImport') return importProgram();
   if (action === 'autopilotSet') return autopilotSet(args[0]);
   if (action === 'autopilotRange') return autopilotRange(...args);
-  if (action === 'autopilotDelta') return autopilotDelta(...args);
   if (action === 'connectivity') {
     pairing();
     return { online: monitor?.online ?? null, since: monitor?.since ?? null, outage: failover.outage, mode: failover.mode };
@@ -796,21 +800,41 @@ async function dispatch(action, args) {
           || (command.power === 'ON' && !Number.isFinite(command.temperature))))) {
         throw new ProtocolError('INVALID_COMMAND');
       }
-      const held = !!cloudRanges?.pilot.settings.ranges[`${home}:${room}`];
+      const key = `${home}:${room}`, program = programOf(home, generation, room);
+      const held = liveRange(cloudRanges?.pilot.settings.ranges[key], Date.now());
+      // Back to the tado° programme for good: the schedule of the room is deleted, with its slots.
+      const cloud = command.action === 'resume' && command.cloud === true;
+      // Otherwise, on a room with a schedule of its own: back to it, unless it already runs.
+      const back = command.action === 'resume' && !cloud && !!program && (held || cloudRanges.status().programStates[key] !== 'running');
       const result = await dialog.showMessageBox(mainWindow, {
         type: 'question', buttons: [t('button.cancel'), t('button.confirm')], defaultId: 0, cancelId: 0,
         title: t('command.title'),
-        message: command.action === 'resume' ? t('command.resume')
+        message: command.action === 'resume' ? t(back ? 'command.resumeProgram' : cloud ? 'command.cloud' : 'command.resume')
           : command.power === 'OFF' ? t('command.off') : t('command.set', { celsius: command.temperature }),
-        detail: where(client.names(home, generation, room)) + t('command.detail') + (held ? '\n\n' + t('range.stops') : ''),
+        detail: where(client.names(home, generation, room)) + t('command.detail') + (cloud && program ? '\n\n' + t('command.cloudDetail') : '')
+          + (held ? '\n\n' + t('range.stops') : ''),
       });
       if (result.response !== 1) return { cancelled: true };
-      await budget('command', args);
+      if (back) {
+        if (held) await cloudRanges.pilot.updateRange(home, { id: room }, null);
+        if (await cloudRanges.resumeProgram(home, room) === 'running') {
+          return { applied: true, program: true, setting: cloudRanges.pilot.sent(home, room) };
+        }
+        // No slot in force, or it could not start yet: tado° takes over meanwhile.
+        quota.begin(KIND[action]);
+      }
+      const order = command.action === 'resume' ? { action: 'resume' } : { ...command };
+      if (command.action === 'set' && command.mode === 'NEXT_TIME_BLOCK' && program) {
+        // The next slot of the room's own schedule, which tado° does not know. A timer lasts 24 h at most.
+        Object.assign(order, { mode: 'TIMER', seconds: Math.min(86400, Math.max(60, Math.floor((nextSlotChange(program, Date.now()) - Date.now()) / 1000) - 5)) });
+      }
+      await budget('command', [home, generation, room, order]);
       // The client revalidates the session, room, capabilities, duration and payload.
-      cloudRanges?.noteManual(home, room);
-      await client.command(home, generation, room, command);
+      cloudRanges?.noteManual(home, room, { set: command.action === 'set' || back });
+      await client.command(home, generation, room, order);
       // A command from the card replaces the range. A failed one only holds it: it may still have reached tado°.
-      if (held) await cloudRanges.pilot.updateRange(home, { id: room }, null);
+      if (held && !back) await cloudRanges.pilot.updateRange(home, { id: room }, null);
+      if (cloud && program) await cloudRanges.pilot.updateProgram(home, { id: room }, null);
       return { applied: true };
     }
     if (action === 'identify') {
@@ -838,7 +862,7 @@ async function dispatch(action, args) {
       else {
         for (const key of Object.keys({ ...cloudRanges?.pilot.settings.ranges, ...cloudRanges?.pilot.settings.programs })) {
           const [configuredHome, room] = key.split(':').map(Number);
-          if (configuredHome === home) cloudRanges.noteManual(home, room);
+          if (configuredHome === home) cloudRanges.noteManual(home, room, { set: kind !== 'resume' });
         }
       }
       return { applied: true, ...applied };
@@ -846,6 +870,26 @@ async function dispatch(action, args) {
     throw new ProtocolError('INVALID_ACTION');
   } finally { busy = false; quota.end(); }
 }
+
+// The Tado° Manager schedule of a cloud room, if any.
+function programOf(home, generation, room) {
+  const program = cloudRanges?.pilot.settings.programs?.[`${home}:${room}`];
+  return program?.generation === generation ? program : null;
+}
+/* When a temperature kept on the card ends (timestamp), from the duration chosen there; null: no limit.
+   next: when the programme or schedule the room goes back to next changes. */
+function rangeEnd(duration, next) {
+  const now = Date.now();
+  if (duration === null || duration.mode === 'MANUAL') return null;
+  if (duration.mode === 'TIMER') return now + duration.seconds * 1000;
+  if (!(next > now)) throw new ProtocolError('NEXT_BLOCK_UNKNOWN');
+  return Math.max(next, now + 60000);
+}
+const validDuration = d => d === null || ['MANUAL', 'NEXT_TIME_BLOCK'].includes(d?.mode)
+  || (d?.mode === 'TIMER' && Number.isInteger(d.seconds) && d.seconds >= 60 && d.seconds <= 7 * 86400);
+// A time for the confirmations, with its day when it is not within a day.
+const endText = at => new Date(at).toLocaleString(language === 'fr' ? 'fr-FR' : 'en-GB',
+  { hour: '2-digit', minute: '2-digit', ...(at - Date.now() > 86400000 ? { weekday: 'long' } : {}) });
 
 function validCommand([home, generation, room, command]) {
   if (!Number.isSafeInteger(home) || !Number.isSafeInteger(room)
@@ -888,13 +932,15 @@ async function autopilotSet(patch) {
   return { ...autopilot.status(), settings };
 }
 
-// Keeps a room around the temperature chosen on its card, within the room's delta. null: stop.
-async function autopilotRange(home, roomId, celsius, generation) {
-  if (!Number.isSafeInteger(home) || !Number.isSafeInteger(roomId) || (celsius !== null && !Number.isFinite(celsius))) {
+// Keeps a room around the temperature chosen on its card, within the delta chosen with it (default: the room's last one).
+// duration: { mode, seconds } as for a command; null: no limit. A null temperature stops it.
+async function autopilotRange(home, roomId, celsius, generation, delta = null, duration = null) {
+  if (!Number.isSafeInteger(home) || !Number.isSafeInteger(roomId) || (celsius !== null && !Number.isFinite(celsius))
+      || (delta !== null && !validDelta(delta)) || !validDuration(duration)) {
     throw new ProtocolError('INVALID_PARAMETER');
   }
-  const around = pilot => (celsius === null ? null : rangeAround(celsius, pilot.delta(home, roomId)));
-  if (failover.mode === 'cloud' && auth.connected) return setCloudRange(home, generation, roomId, around(cloudRanges.pilot));
+  const around = pilot => (celsius === null ? null : rangeAround(celsius, delta ?? pilot.delta(home, roomId)));
+  if (failover.mode === 'cloud' && auth.connected) return setCloudRange(home, generation, roomId, around(cloudRanges.pilot), delta, duration);
   if (failover.mode !== 'local') throw new ProtocolError('LOCAL_NOT_CONNECTED');
   const range = around(autopilot);
   const key = `${home}:${roomId}`;
@@ -906,39 +952,28 @@ async function autopilotRange(home, roomId, celsius, generation) {
     const rooms = await local.snapshot(home, 'CLASSIC');
     const room = rooms.find(item => item.id === roomId);
     validateRoomRange(range, room);
-    if (!existing || (existing.serial && existing.serial !== room.devices?.[0]?.serial)) {
+    const until = rangeEnd(duration, room.nextBlockAt);
+    if (!liveRange(existing, Date.now()) || (existing.serial && existing.serial !== room.devices?.[0]?.serial)) {
       const { response } = await dialog.showMessageBox(mainWindow, {
         type: 'warning', buttons: [t('button.cancel'), t('button.enable')], defaultId: 0, cancelId: 0,
         title: t('range.title'), message: t('range.confirm', { room: room.name, min: range.min, max: range.max }),
+        ...(until ? { detail: t(room.resume ? 'range.until' : 'local.noResume', { time: endText(until) }) } : {}),
       });
       if (response !== 1) return { cancelled: true };
     }
     if (failover.mode !== 'local' || !local.connected) throw new ProtocolError('LOCAL_NOT_CONNECTED');
-    await autopilot.updateRange(home, room, range);
+    await autopilot.updateRange(home, room, { ...range, until });
+    await saveDelta(home, roomId, delta);
   }
   if (failover.mode === 'local') await autopilot.tick({ refresh: true });
   return { applied: true };
 }
 
-// The delta of a room, the same in cloud and local mode. An active range follows it at once.
-async function autopilotDelta(home, roomId, delta) {
-  if (!Number.isSafeInteger(home) || !Number.isSafeInteger(roomId) || !validDelta(delta)) throw new ProtocolError('INVALID_PARAMETER');
-  const cloud = failover.mode === 'cloud' && auth.connected;
-  if (!cloud && failover.mode !== 'local') throw new ProtocolError('NOT_CONNECTED');
-  if (busy || loginActive) throw new ProtocolError('BUSY');
-  busy = true;
-  try {
-    const existing = (cloud ? cloudRanges.pilot : autopilot).settings.ranges[`${home}:${roomId}`];
-    if (existing) {
-      const room = cloud ? client.cachedRoom(home, existing.generation, roomId)
-        : (await local.snapshot(home, 'CLASSIC')).find(item => item.id === roomId);
-      if (room?.scale && !validRangeForRoom(recentred(existing, delta), room)) throw new ProtocolError('INVALID_TEMPERATURE_RANGE');
-    }
-    await autopilot.updateDelta(home, roomId, delta);
-    await cloudRanges.pilot.updateDelta(home, roomId, delta);
-    if (existing) await (cloud ? cloudRanges.tick({ force: true }) : autopilot.tick({ refresh: true }));
-    return { applied: true };
-  } finally { busy = false; }
+// The delta of a room, the same in cloud and local mode. Saved once the range is accepted: it already has this width.
+async function saveDelta(home, roomId, delta) {
+  if (delta === null) return;
+  await autopilot.updateDelta(home, roomId, delta);
+  await cloudRanges.pilot.updateDelta(home, roomId, delta);
 }
 
 // Weekly slots are a cloud overlay, separate from the native schedule and the HomeKit copy.
@@ -946,6 +981,9 @@ async function editRoomProgram(action, home, generation, id, slots) {
   if (!Number.isSafeInteger(home) || home <= 0 || !Number.isSafeInteger(id) || id <= 0
       || !['CLASSIC', 'LINE_X'].includes(generation)) throw new ProtocolError('INVALID_PARAMETER');
   if (failover.mode !== 'cloud' || !auth.connected) throw new ProtocolError('NOT_CONNECTED');
+  if (loginActive) throw new ProtocolError('BUSY');
+  // The check made every minute takes a few seconds: wait for it instead of refusing the edit.
+  for (const end = Date.now() + 15000; busy && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 100));
   if (busy || loginActive) throw new ProtocolError('BUSY');
   busy = true;
   try {
@@ -955,27 +993,63 @@ async function editRoomProgram(action, home, generation, id, slots) {
     const room = client.cachedRoom(home, generation, id);
     if (!room?.controllable || room.type !== 'HEATING') throw new ProtocolError('ROOM_NOT_CONTROLLABLE');
     const saved = pilot.settings.programs?.[key];
-    const timeZone = saved?.timeZone || client.homeTimeZone(home) || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    // This computer's time zone only stands in until the home's is known.
+    const timeZone = client.homeTimeZone(home) || saved?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (action === 'roomProgramGet') return { timeZone, slots: saved?.generation === generation ? saved.slots : [] };
 
     if (!Array.isArray(slots)) throw new ProtocolError('INVALID_ROOM_PROGRAM');
-    if (!slots.length && !saved) return { applied: true };
-    if (slots.length && pilot.settings.ranges[key]) throw new ProtocolError('PROGRAM_RANGE_CONFLICT');
+    if (!slots.length && !saved) return { applied: false, empty: true };
+    const program = slots.length ? { timeZone, slots } : null;
+    // Refused before the confirmation, not after it.
+    if (program) checkRoomProgram(room, program);
+    // A temperature set by hand goes before the schedule until it ends: keep it, or apply the schedule now.
+    const held = liveRange(pilot.settings.ranges[key], Date.now()) ? pilot.settings.ranges[key] : null;
+    const byHand = !!program && !held && room.manual === true && !(Number.isFinite(room.until) && room.until <= Date.now()) && !cloudRanges.owns(room, key);
+    const current = program && (held ?? (byHand ? room : null));
     const { response } = await dialog.showMessageBox(mainWindow, {
-      type: 'warning', buttons: [t('button.cancel'), t('button.confirm')], defaultId: 0, cancelId: 0,
-      title: t('roomProgram.title'), message: t(slots.length ? 'roomProgram.confirm' : 'roomProgram.confirmRemove', { room: room.name }),
-      detail: t('roomProgram.note', { timeZone }),
+      type: 'question', defaultId: !current || current.until ? 1 : 2, cancelId: 0,
+      buttons: current ? [t('button.cancel'), t('roomProgram.keep'), t('roomProgram.now')] : [t('button.cancel'), t('button.confirm')],
+      title: t('roomProgram.title'), message: program ? t('roomProgram.confirm', { room: room.name }) : t('roomProgram.confirmRemove', { room: room.name }),
+      detail: program ? t('roomProgram.detail', { timeZone }) + (current ? '\n\n' + t(current.until ? 'roomProgram.current' : 'roomProgram.currentNoEnd', { time: current.until ? endText(current.until) : '' }) : '') : t('roomProgram.removeDetail'),
     });
-    if (response !== 1) return { cancelled: true };
+    if (response !== 1 && !(current && response === 2)) return { cancelled: true };
     if (failover.mode !== 'cloud' || !auth.connected) throw new ProtocolError('NOT_CONNECTED');
-    await pilot.updateProgram(home, room, slots.length ? { timeZone, slots } : null, generation);
+    await pilot.updateProgram(home, room, program, generation);
+    // Saved from here on: what follows only applies it, and its failure is told apart.
+    let error = null;
+    try {
+      if (response === 2) {
+        if (held) await pilot.updateRange(home, { id }, null);
+        await cloudRanges.resumeRoom(home, id, generation);
+      }
+      await cloudRanges.releaseSlot(home, id, generation);
+    } catch (e) { error = e?.code ?? 'INTERNAL_ERROR'; }
     await cloudRanges.tick({ force: true });
-    if (slots.length) void watch();
-    return { applied: true };
+    if (program) void watch();
+    const status = cloudRanges.status();
+    return { applied: true, program: pilot.settings.programs[key] ?? null, setting: pilot.sent(home, id),
+      state: status.programStates[key] ?? null, error: error ?? status.error };
   } finally { busy = false; }
 }
 
-async function setCloudRange(home, generation, roomId, range) {
+/* The slots of the editor, to and from a file the user chooses. Nothing is applied: an import only fills the editor, and
+   saving it goes through the same checks and confirmation as slots typed by hand. */
+const programFilters = () => [{ name: t('roomProgram.fileType'), extensions: ['json'] }, { name: t('roomProgram.allFiles'), extensions: ['*'] }];
+async function exportProgram(program, room) {
+  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, { title: t('roomProgram.exportTitle'), filters: programFilters(),
+    defaultPath: path.join(app.getPath('documents'), programFileName(t('roomProgram.fileName'), room)) });
+  if (canceled || !filePath) return { cancelled: true };
+  await writeProgram(filePath, program);
+  return { file: path.basename(filePath) };
+}
+async function importProgram() {
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, { title: t('roomProgram.importTitle'), filters: programFilters(),
+    defaultPath: app.getPath('documents'), properties: ['openFile'] });
+  if (canceled || !filePaths?.length) return { cancelled: true };
+  return { slots: await readProgram(filePaths[0]), file: path.basename(filePaths[0]) };
+}
+
+async function setCloudRange(home, generation, roomId, range, delta, duration) {
   if (home <= 0 || !['CLASSIC', 'LINE_X'].includes(generation)) throw new ProtocolError('INVALID_PARAMETER');
   if (busy || loginActive) throw new ProtocolError('BUSY');
   busy = true;
@@ -992,20 +1066,29 @@ async function setCloudRange(home, generation, roomId, range) {
     if (!room) room = (await cloudRanges.read(home, generation)).find(item => item.id === roomId);
     if (room?.type !== 'HEATING') throw new ProtocolError('ROOM_NOT_CONTROLLABLE');
     validateRoomRange(range, room);
-    if (existing?.generation !== generation) {
+    const program = programOf(home, generation, roomId);
+    let next = program ? nextSlotChange(program, Date.now()) : room.nextBlockAt;
+    if (duration?.mode === 'NEXT_TIME_BLOCK' && !(next > Date.now())) {
+      // The last reading is too old to tell: read again.
+      next = (await cloudRanges.read(home, generation)).find(item => item.id === roomId)?.nextBlockAt;
+    }
+    const until = rangeEnd(duration, next);
+    if (existing?.generation !== generation || !liveRange(existing, Date.now())) {
       const { response } = await dialog.showMessageBox(mainWindow, {
         type: 'warning', buttons: [t('button.cancel'), t('button.enable')], defaultId: 0, cancelId: 0,
         title: t('range.title'), message: t('range.confirm', { room: room.name, min: range.min, max: range.max }),
-        detail: t('range.cloudDetail'),
+        detail: [until ? t('range.until', { time: endText(until) }) : '', program ? t(until ? 'range.program' : 'range.programNoEnd') : '', t('range.cloudDetail')]
+          .filter(Boolean).join('\n\n'),
       });
       if (response !== 1) return { cancelled: true };
     }
     if (failover.mode !== 'cloud' || !auth.connected) throw new ProtocolError('NOT_CONNECTED');
-    await pilot.updateRange(home, room, range, generation);
+    await pilot.updateRange(home, room, { ...range, until }, generation);
+    await saveDelta(home, roomId, delta);
     await cloudRanges.tick({ force: true });
     await ensureTray();
     // What was sent, for the card: no new reading (quota).
-    return { applied: true, setting: pilot.sent(home, roomId) };
+    return { applied: true, setting: pilot.sent(home, roomId), until };
   } finally { busy = false; }
 }
 
@@ -1069,7 +1152,13 @@ async function localDispatch(action, args) {
   if (action === 'command') {
     validCommand(args);
     const [home, , room, command] = args;
-    const held = !!autopilot.settings.ranges[`${home}:${room}`];
+    const held = liveRange(autopilot.settings.ranges[`${home}:${room}`], Date.now());
+    // The bridge would end the setpoint by the room's own tado° setting: the autopilot holds it for the duration chosen.
+    const duration = command.action === 'set' && command.mode !== undefined ? { mode: command.mode, seconds: command.seconds } : null;
+    if (!validDuration(duration)) throw new ProtocolError('INVALID_DURATION');
+    const target = duration && (await local.snapshot(home, args[1])).find(item => item.id === room);
+    const until = () => rangeEnd(duration, target?.nextBlockAt);
+    const planned = until();
     // For "Programme", the confirmation names exactly what will be sent, from the copied programme.
     let resume = t('local.resume');
     if (command.action === 'resume') {
@@ -1083,7 +1172,8 @@ async function localDispatch(action, args) {
       message: command.action === 'resume' ? resume
         : command.power === 'OFF' ? t('command.off') : t('command.set', { celsius: command.temperature }),
       detail: where({ home: local.homeName(home), room: local.roomName(home, room) || t('room.name', { id: room }) })
-        + t('local.detail') + (held ? '\n\n' + t('range.stops') : ''),
+        + t('local.detail') + (duration ? '\n\n' + t('local.held') : '')
+        + (planned ? ' ' + t(target?.resume ? 'range.until' : 'local.noResume', { time: endText(planned) }) : '') + (held ? '\n\n' + t('range.stops') : ''),
     });
     if (result.response !== 1) return { cancelled: true };
     const plan = command.action === 'resume' ? local.resumePlan(home, room) : null;
@@ -1097,7 +1187,8 @@ async function localDispatch(action, args) {
     await journal.add({ home, room, name: local.roomName(home, room), reason: 'manuel', ...setting,
       ok: !failure, error: failure?.code ?? null }).catch(() => {});
     if (failure) throw failure;
-    if (held) {
+    if (duration && target) await autopilot.updateFixed(home, target, { ...setting, until: until() });
+    else if (held || autopilot.settings.fixed?.[`${home}:${room}`]) {
       await autopilot.updateRange(home, { id: room }, null);
       // Without the range, the copied programme must still leave the command alone until its next block.
       autopilot.noteManual(home, room);

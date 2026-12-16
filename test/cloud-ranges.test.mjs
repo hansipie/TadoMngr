@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEFAULTS } from '../src/autopilot.mjs';
+import { DEFAULTS, validSettings } from '../src/autopilot.mjs';
 import { CloudRanges } from '../src/cloud-ranges.mjs';
 import { Quota } from '../src/quota.mjs';
 
@@ -266,5 +266,267 @@ test('weekly cloud slots respect existing manual overrides and do nothing while 
   Object.assign(f.room, { away: false });
   await f.cloud.tick({ force: true });
   assert.equal(f.writes.length, 1);
-  await assert.rejects(f.cloud.pilot.updateRange(42, f.room, { min: 19, max: 21 }, 'CLASSIC'), { code: 'PROGRAM_RANGE_CONFLICT' });
+});
+
+test('the status gives the slot setting in force until a manual command replaces it', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateProgram(42, f.room, { timeZone: 'UTC', slots: [
+    { days: [4], start: '00:00', end: '01:00', celsius: 20, delta: null },
+  ] }, 'CLASSIC');
+  assert.deepEqual(f.cloud.status().slots, {});
+  await f.cloud.tick();
+  const { power, celsius, until } = f.cloud.status().slots['42:7'];
+  assert.deepEqual([power, celsius], ['ON', 20]);
+  assert.ok(until > 0 && until <= 60 * MIN);
+  f.cloud.noteManual(42, 7);
+  assert.deepEqual(f.cloud.status().slots, {});
+});
+
+// Weekly slots: 1 January 1970 is a Thursday (4).
+const daily = (celsius, end = '06:00', delta = null, start = '00:00') => ({ timeZone: 'UTC', slots: [{ days: [4], start, end, celsius, delta }] });
+// A second CloudRanges on the same tado° room, settings and lease file: the app started again.
+function restartable() {
+  const f = fixture();
+  f.observe(1000, 1000);
+  let kept = [];
+  const leaseFile = { async load() { return structuredClone(kept); }, async save(leases) { kept = structuredClone([...leases]); } };
+  const { client, quota, connected, homeIds, bridge, now } = f.cloud;
+  const { settingsFile: settings, journal } = f.cloud.pilot;
+  const start = async () => {
+    const cloud = new CloudRanges({ client, quota, connected, homeIds, bridge, now, settings, journal, leaseFile });
+    await cloud.load();
+    return cloud;
+  };
+  return { ...f, start };
+}
+
+test('after a restart, the app recognises its own command: an edited schedule applies at once', async () => {
+  const f = restartable();
+  let cloud = await f.start();
+  await cloud.pilot.updateProgram(42, f.room, daily(20), 'CLASSIC');
+  await cloud.tick();
+  f.advance(5);
+  cloud = await f.start();
+  await cloud.pilot.updateProgram(42, f.room, daily(22), 'CLASSIC');
+  await cloud.tick({ force: true });
+  assert.deepEqual(f.writes.map(w => w[3].temperature), [20, 22]);
+  assert.equal(cloud.status().programStates['42:7'], 'running');
+  // Changed by hand meanwhile: left alone.
+  f.room.target = 18;
+  cloud = await f.start();
+  await cloud.tick({ force: true });
+  assert.equal(f.writes.length, 2);
+  assert.equal(cloud.status().programStates['42:7'], 'override');
+});
+
+test('a schedule replaces the command left by a range turned off', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateRange(42, f.room, { min: 20, max: 21 }, 'CLASSIC');
+  await f.cloud.tick();
+  await f.cloud.pilot.updateRange(42, f.room, null);
+  await f.cloud.pilot.updateProgram(42, f.room, daily(22), 'CLASSIC');
+  await f.cloud.tick({ force: true });
+  assert.deepEqual(f.writes.map(w => w[3].temperature), [21, 22]);
+});
+
+test('a confirmed schedule takes over a permanent manual command once, not those made later', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  Object.assign(f.room, { manual: true, until: null, power: 'ON', target: 18 });
+  await f.cloud.pilot.updateProgram(42, f.room, daily(22), 'CLASSIC');
+  f.cloud.takeOver('42:7');
+  await f.cloud.tick({ force: true });
+  assert.equal(f.writes.length, 1);
+  Object.assign(f.room, { until: null, target: 18 });
+  await f.cloud.tick({ force: true });
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.cloud.status().programStates['42:7'], 'override');
+});
+
+test('a shortened slot shortens its command; a slot removed while it runs gives the room back to tado°', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateProgram(42, f.room, daily(20), 'CLASSIC');
+  await f.cloud.tick();
+  await f.cloud.pilot.updateProgram(42, f.room, daily(20, '00:20'), 'CLASSIC');
+  await f.cloud.tick({ force: true });
+  assert.equal(f.writes.length, 2);
+  assert.ok(f.writes[1][3].seconds <= 20 * 60);
+  await f.cloud.pilot.updateProgram(42, f.room, null);
+  await f.cloud.releaseSlot(42, 7, 'CLASSIC');
+  assert.equal(f.writes[2][3].action, 'resume');
+  await f.cloud.releaseSlot(42, 7, 'CLASSIC');
+  assert.equal(f.writes.length, 3);
+});
+
+test('a removed schedule never cancels a command made by hand', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateProgram(42, f.room, daily(20), 'CLASSIC');
+  await f.cloud.tick();
+  Object.assign(f.room, { target: 23, until: null });
+  await f.cloud.pilot.updateProgram(42, f.room, null);
+  await f.cloud.releaseSlot(42, 7, 'CLASSIC');
+  assert.equal(f.writes.length, 1);
+});
+
+test('away releases the command of a slot edited while it runs', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateProgram(42, f.room, daily(20), 'CLASSIC');
+  await f.cloud.tick();
+  await f.cloud.pilot.updateProgram(42, f.room, daily(22), 'CLASSIC');
+  f.room.away = true;
+  await f.cloud.tick({ force: true });
+  assert.equal(f.writes.at(-1)[3].action, 'resume');
+  assert.equal(f.cloud.status().programStates['42:7'], 'away');
+});
+
+test('a slot whose start failed is tried again within minutes', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  const read = f.cloud.client.rangeSnapshot;
+  f.cloud.client.rangeSnapshot = async () => { throw Object.assign(new Error('x'), { code: 'NETWORK_ERROR' }); };
+  await f.cloud.pilot.updateProgram(42, f.room, daily(20), 'CLASSIC');
+  await f.cloud.tick({ force: true });
+  assert.equal(f.cloud.status().programStates['42:7'], 'retry');
+  f.cloud.client.rangeSnapshot = read;
+  f.advance(1);
+  assert.equal(f.cloud.ready, false);
+  f.advance(4);
+  assert.equal(f.cloud.ready, true);
+  await f.cloud.tick();
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.cloud.status().programStates['42:7'], 'running');
+});
+
+// The minute poll of the main process, with tado° ending its timed commands by itself.
+async function minutes(f, n) {
+  for (let i = 0; i < n; i++) {
+    f.advance(1);
+    if (Number.isFinite(f.room.until) && f.room.until <= f.cloud.now()) Object.assign(f.room, { manual: false, until: null, target: 16 });
+    if (f.cloud.ready) await f.cloud.tick();
+  }
+}
+
+test('a range with an end never outlasts it, then the room goes back to tado°', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateRange(42, f.room, { min: 19, max: 21, until: 120 * MIN }, 'CLASSIC');
+  await f.cloud.tick({ force: true });
+  assert.equal(f.writes[0][3].seconds, 5400);
+  await minutes(f, 119);
+  assert.ok(f.room.manual && f.room.until <= 120 * MIN && f.room.until > 119 * MIN, 'held to the end');
+  const sent = f.writes.length;
+  await minutes(f, 30);
+  assert.deepEqual([f.room.manual, f.writes.length], [false, sent]);
+  assert.deepEqual(f.cloud.pilot.settings.ranges, {});
+  assert.equal(f.cloud.configured, false);
+});
+
+test('a range given an earlier end shortens the command in force', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateRange(42, f.room, { min: 19, max: 21 }, 'CLASSIC');
+  await f.cloud.tick({ force: true });
+  await f.cloud.pilot.updateRange(42, f.room, { min: 19, max: 21, until: 20 * MIN }, 'CLASSIC');
+  await f.cloud.pilot.updateDelta(42, 7, 1);
+  assert.equal(f.cloud.pilot.settings.ranges['42:7'].until, 20 * MIN, 'a new margin keeps the end');
+  await f.cloud.tick({ force: true });
+  assert.ok(f.writes[1][3].seconds <= 20 * 60);
+});
+
+test('a range ended while the app was closed is dropped at the next start, without a command', async () => {
+  const f = restartable();
+  let cloud = await f.start();
+  await cloud.pilot.updateRange(42, f.room, { min: 19, max: 21, until: 30 * MIN }, 'CLASSIC');
+  await cloud.tick({ force: true });
+  f.advance(45);
+  Object.assign(f.room, { manual: false, until: null });
+  cloud = await f.start();
+  assert.equal(cloud.ready, true);
+  await cloud.tick();
+  assert.deepEqual([cloud.pilot.settings.ranges, f.writes.length, f.reads.length], [{}, 1, 1]);
+});
+
+test('a range goes before the schedule until its end, then the slot in force at that time applies', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateProgram(42, f.room, { timeZone: 'UTC', slots: [
+    { days: [4], start: '00:00', end: '01:00', celsius: 17, delta: null },
+    { days: [4], start: '01:00', end: '06:00', celsius: 18, delta: null },
+  ] }, 'CLASSIC');
+  await f.cloud.tick();
+  assert.equal(f.cloud.status().programNext['42:7'], 60 * MIN);
+  await f.cloud.pilot.updateRange(42, f.room, { min: 20, max: 22, until: 90 * MIN }, 'CLASSIC');
+  await f.cloud.tick({ force: true });
+  assert.equal(f.cloud.status().programStates['42:7'], 'replaced');
+  await minutes(f, 89);
+  assert.deepEqual([...new Set(f.writes.map(w => w[3].temperature))], [17, 22], 'the slot of 01:00 waits');
+  await minutes(f, 2);
+  assert.equal(f.writes.at(-1)[3].temperature, 18);
+  assert.equal(f.cloud.status().programStates['42:7'], 'running');
+});
+
+test('a fixed temperature goes before the schedule until its end, within the same slot too', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateProgram(42, f.room, daily(18), 'CLASSIC');
+  await f.cloud.tick();
+  f.cloud.noteManual(42, 7, { set: true });
+  Object.assign(f.room, { manual: true, power: 'ON', target: 23, until: 30 * MIN });
+  assert.equal(f.cloud.status().programStates['42:7'], 'override');
+  const reads = f.reads.length;
+  await minutes(f, 14);
+  assert.deepEqual([f.writes.length, f.reads.length - reads], [1, 1], 'one reading to learn when it ends');
+  await minutes(f, 17);
+  assert.deepEqual([f.writes.length, f.writes.at(-1)[3].temperature], [2, 18]);
+  assert.equal(f.cloud.status().programStates['42:7'], 'running');
+});
+
+test('without an end, a temperature pauses the schedule until it is resumed from the card', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateProgram(42, f.room, daily(18), 'CLASSIC');
+  f.cloud.noteManual(42, 7, { set: true });
+  Object.assign(f.room, { manual: true, power: 'ON', target: 23, until: null });
+  await minutes(f, 120);
+  assert.equal(f.writes.length, 0);
+  assert.equal(await f.cloud.resumeProgram(42, 7), 'running');
+  assert.equal(f.writes.at(-1)[3].temperature, 18);
+  // Given back to tado° on purpose: paused, and resumed the same way.
+  f.cloud.noteManual(42, 7);
+  Object.assign(f.room, { manual: false, until: null });
+  await f.cloud.tick({ force: true });
+  assert.deepEqual([f.writes.length, f.cloud.status().programStates['42:7']], [1, 'paused']);
+  assert.equal(await f.cloud.resumeProgram(42, 7), 'running');
+});
+
+test('with no slot in force, the room goes back to tado° at once', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateProgram(42, f.room, daily(18, '06:00', null, '05:00'), 'CLASSIC');
+  await f.cloud.pilot.updateRange(42, f.room, { min: 20, max: 22 }, 'CLASSIC');
+  await f.cloud.tick({ force: true });
+  await f.cloud.pilot.updateRange(42, f.room, null);
+  await f.cloud.resumeRoom(42, 7, 'CLASSIC');
+  assert.deepEqual([f.writes.at(-1)[3].action, f.room.manual], ['resume', false]);
+});
+
+test('back to the cloud schedule: the slots are deleted, also those an earlier version kept aside', async () => {
+  const f = restartable();
+  let cloud = await f.start();
+  await cloud.pilot.updateProgram(42, f.room, daily(20), 'CLASSIC');
+  await cloud.tick();
+  assert.equal(f.writes.length, 1);
+  await cloud.pilot.updateProgram(42, { id: 7 }, null);
+  Object.assign(f.room, { manual: false, until: null });
+  cloud = await f.start();
+  f.advance(24 * 60);
+  await cloud.tick({ force: true });
+  assert.equal(f.writes.length, 1, 'not even at the next slot');
+  assert.deepEqual(cloud.pilot.settings.programs, {});
+  assert.equal('programsOff' in validSettings({ programsOff: { '42:7': { ...daily(20), generation: 'CLASSIC' } } }), false);
 });

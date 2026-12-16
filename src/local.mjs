@@ -1,7 +1,7 @@
 import { ProtocolError } from './transport.mjs';
 import { temperature } from './settings.mjs';
 import { HAP, STATE } from './homekit.mjs';
-import { currentBlock } from './schedule.mjs';
+import { blockEnd, currentBlock } from './schedule.mjs';
 
 /* Local mode: same shapes as TadoClient (homes, snapshot, command) so the interface is shared, but every
    exchange goes to the bridge over HomeKit. No tado° account, no API quota.
@@ -82,6 +82,7 @@ export class LocalClient {
       return { id, name: name || `Pièce ${id}`, type: 'HEATING', local: true, ...live, devices,
         manual: v[HAP.targetState] === STATE.HEAT ? true : v[HAP.targetState] === STATE.AUTO ? false : null,
         program: block ? { power: block.power, celsius: block.celsius, until: block.end, from: block.start, dayType: block.dayType } : null,
+        nextBlockAt: block ? blockEnd(block, now, home?.timeZone) : null,
         programCopiedAt: home?.schedules?.copiedAt ?? null,
         resume: !!block || !!accessory?.chars[HAP.targetState]?.validValues?.includes(STATE.AUTO),
         scale, controls: { supported: !!scale, scale, modes: {} },
@@ -175,6 +176,26 @@ export class LocalClient {
       const value = fit(room.scale, celsius);
       await this.link.write(room.aid, [[HAP.targetState, STATE.HEAT], [HAP.targetTemp, value]]);
       return { power: 'ON', celsius: value };
+    });
+  }
+
+  /* The end of a temperature kept for a limited time: back to the programme, as with "Programme" on the card. Without
+     a copy or an automatic mode to go back to, the temperature chosen stays as a plain setpoint (null: the room stays
+     off). */
+  resumeRoom(homeId, roomId, celsius, stillNeeded = () => true) {
+    return this.#exclusive(async () => {
+      if (!stillNeeded()) return null;
+      this.#require();
+      const room = this.#rooms.get(homeId)?.find(r => r.id === roomId);
+      let plan;
+      try { plan = this.resumePlan(homeId, roomId); } catch (error) {
+        if (error?.code !== 'LOCAL_RESUME_UNSUPPORTED') throw error;
+        if (!Number.isFinite(celsius)) return { power: 'OFF', celsius: null };
+        const value = fit(room.scale, celsius);
+        plan = { block: { power: 'ON', celsius: value }, changes: [[HAP.targetState, STATE.HEAT], [HAP.targetTemp, value]] };
+      }
+      await this.link.write(room.aid, plan.changes);
+      return { power: plan.block?.power ?? 'ON', celsius: plan.block?.celsius ?? null };
     });
   }
 

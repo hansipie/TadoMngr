@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const invoke = (action, ...args) => ipcRenderer.invoke('demo', action, ...args);
 const names = ['status', 'login', 'deviceStart', 'deviceWait', 'quota', 'traffic', 'trafficDetail', 'setReserve', 'estimate', 'logout', 'localStatus',
   'live', 'about', 'theme', 'themeSet', 'localDiscover', 'localPair', 'localStart', 'localForget', 'copySchedules',
-  'autopilot', 'autopilotRange', 'autopilotDelta', 'autopilotSet', 'startup', 'connectivity', 'reconcile', 'reconcileDone', 'background', 'backgroundSet',
+  'autopilot', 'autopilotRange', 'autopilotSet', 'startup', 'connectivity', 'reconcile', 'reconcileDone', 'background', 'backgroundSet',
   'homes', 'snapshot', 'history', 'featureRead', 'featureWrite', 'command', 'homeAction', 'identify', 'schedule'];
 const api = Object.fromEntries(names.map(name => [name, (...args) => invoke(name, ...args)]));
 contextBridge.exposeInMainWorld('tado', Object.freeze({ ...api, onEvent: () => {} }));

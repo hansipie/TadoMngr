@@ -345,6 +345,7 @@ export class TadoClient {
       return { ...room, online, controllable: online && room.controls.supported,
         current: reading(state?.sensorDataPoints?.insideTemperature),
         target: reading(state?.setting?.temperature), power: state?.setting?.power,
+        nextBlockAt: instant(state?.nextTimeBlock?.start ?? state?.nextScheduleChange?.start),
         away: awayOf(state), manual: !!state?.overlay, until: instant(state?.overlay?.termination?.projectedExpiry ?? state?.overlay?.termination?.expiry) };
     });
     this.#rooms.set(key, rooms);

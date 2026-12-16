@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activeRoomSlot, roomProgram, slotLeaseSeconds } from '../src/room-program.mjs';
+import { activeRoomSlot, nextSlotChange, roomProgram, slotLeaseSeconds } from '../src/room-program.mjs';
 import { validSettings } from '../src/autopilot.mjs';
 
 const slot = (days, start, end, celsius = 20, delta = null) => ({ days, start, end, celsius, delta });
@@ -25,4 +25,18 @@ test('a clock advancing for daylight saving cannot make a command outlast its sl
   const at = utc('2026-03-29T00:45:00');
   const current = activeRoomSlot(p, at);
   assert.equal(slotLeaseSeconds(p, at, current.key, 5400), 2700);
+});
+test('midnight to midnight is the whole day', () => {
+  const p = roomProgram({ timeZone: 'UTC', slots: [slot([0, 1, 2, 3, 4, 5, 6], '00:00', '00:00')] });
+  for (const at of ['2026-12-16T00:00:00', '2026-12-16T12:00:00', '2026-12-19T23:59:00']) assert.ok(activeRoomSlot(p, utc(at)));
+});
+test('the next change is the start or the end of a slot, at the home time even when the clocks change', () => {
+  const p = roomProgram({ timeZone: 'Europe/Athens', slots: [slot([0, 1], '07:00', '09:00'), slot([1], '09:00', '10:00')] });
+  // Monday 14 December 2026, 08:30 then 09:30 in Athens; then the next Sunday.
+  assert.equal(nextSlotChange(p, utc('2026-12-14T06:30:20')), utc('2026-12-14T07:00:00'));
+  assert.equal(nextSlotChange(p, utc('2026-12-14T07:30:00')), utc('2026-12-14T08:00:00'));
+  assert.equal(nextSlotChange(p, utc('2026-12-14T08:00:00')), utc('2026-12-20T05:00:00'));
+  // Summer time starts on Sunday 28 March 2027 at 03:00, and ends on 25 October 2026 at 04:00.
+  assert.equal(nextSlotChange(p, utc('2027-03-27T20:00:00')), utc('2027-03-28T04:00:00'));
+  assert.equal(nextSlotChange(p, utc('2026-10-24T20:00:00')), utc('2026-10-25T05:00:00'));
 });

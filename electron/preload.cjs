@@ -25,8 +25,7 @@ contextBridge.exposeInMainWorld('tado', Object.freeze({
   copySchedules: homeId => invoke('copy', homeId),
   autopilot: () => invoke('autopilot'),
   autopilotSet: patch => invoke('autopilotSet', patch),
-  autopilotRange: (home, room, celsius, generation) => invoke('autopilotRange', home, room, celsius, generation),
-  autopilotDelta: (home, room, delta) => invoke('autopilotDelta', home, room, delta),
+  autopilotRange: (home, room, celsius, generation, delta, duration) => invoke('autopilotRange', home, room, celsius, generation, delta, duration),
   startup: () => invoke('startup'),
   connectivity: () => invoke('connectivity'),
   reconcile: () => invoke('reconcile'),
@@ -48,5 +47,7 @@ contextBridge.exposeInMainWorld('tado', Object.freeze({
   identify: (homeId, generation, serial) => invoke('identify', homeId, generation, serial),
   roomProgramGet: (home, generation, id) => invoke('roomProgramGet', home, generation, id),
   roomProgramSet: (home, generation, id, slots) => invoke('roomProgramSet', home, generation, id, slots),
+  roomProgramExport: (program, room) => invoke('roomProgramExport', program, room),
+  roomProgramImport: () => invoke('roomProgramImport'),
   schedule: (homeId, generation, roomId) => invoke('schedule', homeId, generation, roomId),
 }));

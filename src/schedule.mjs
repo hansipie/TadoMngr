@@ -78,6 +78,12 @@ export function homeClock(date, timeZone) {
   return { weekday: ENGLISH[parts.weekday], minute: Number(parts.hour) * 60 + Number(parts.minute) };
 }
 
+// When a block in force ends (timestamp).
+export function blockEnd({ end }, date, timeZone) {
+  const left = (end === '00:00' ? 1440 : minutes(end)) - homeClock(date, timeZone).minute;
+  return Math.floor(Number(date) / 60000) * 60000 + left * 60000;
+}
+
 // The block in force now for a zone's copied programme, or null when the copy does not cover it.
 export function currentBlock(schedule, date, timeZone) {
   if (!schedule) return null;

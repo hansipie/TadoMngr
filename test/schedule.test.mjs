@@ -163,6 +163,7 @@ test('local "Programme" applies the copied block in force; without a copy it is 
     const rooms = await local.snapshot(42, 'CLASSIC');
     assert.deepEqual(rooms[0].program, { power: 'ON', celsius: 20.5, until: '22:00', from: '06:30', dayType: 'MONDAY_TO_FRIDAY' });
     assert.equal(rooms[0].programCopiedAt, 99);
+    assert.deepEqual(rooms.map(r => r.nextBlockAt), [Date.parse('2026-12-04T21:00:00Z'), null]);
     assert.equal(rooms[0].resume, true);
     assert.deepEqual([rooms[1].program, rooms[1].resume], [null, false]);
     await local.command(42, 'CLASSIC', 1, { action: 'resume' });
@@ -172,5 +173,9 @@ test('local "Programme" applies the copied block in force; without a copy it is 
     await local.command(42, 'CLASSIC', 1, { action: 'resume' });
     assert.deepEqual(writes, [[2, [[HAP.targetState, STATE.HEAT], [HAP.targetTemp, 20.5]]], [2, [[HAP.targetState, STATE.OFF]]]]);
     await rejectsCode(local.command(42, 'CLASSIC', 2, { action: 'resume' }), 'LOCAL_RESUME_UNSUPPORTED');
+    // The end of a kept temperature: the programme, or the temperature chosen when there is nothing to go back to.
+    assert.deepEqual(await local.resumeRoom(42, 1, 21), { power: 'OFF', celsius: null });
+    assert.deepEqual(await local.resumeRoom(42, 2, 21), { power: 'ON', celsius: 21 });
+    assert.deepEqual(writes.slice(2), [[2, [[HAP.targetState, STATE.OFF]]], [3, [[HAP.targetState, STATE.HEAT], [HAP.targetTemp, 21]]]]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

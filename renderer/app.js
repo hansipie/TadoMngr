@@ -255,23 +255,67 @@ async function loadHomes() {
 const showGeneration = () => { $('generation').textContent = !activeHome ? '' : activeHome.generation === 'LINE_X' ? 'tado° X' : t('status.classic'); };
 const HOMEKIT_MODES = ['HEAT', 'AUTO', 'OFF', 'COOL'];
 /* Temperature kept by Tado° Manager: the last state of the pilot in charge (cloud or local), from loadAutopilot.
-   A range is centred on the temperature chosen on the card; its delta comes from the settings. */
+   A range is centred on the temperature chosen on the card, with the delta chosen there too. */
 let pilotState = null;
 const DEFAULT_DELTA = 0.5;
 const deltaOf = room => pilotState?.settings.deltas?.[`${activeHome?.id}:${room.id}`] ?? DEFAULT_DELTA;
 function heldRange(room) {
   const key = `${activeHome?.id}:${room.id}`, range = pilotState?.settings.ranges?.[key];
-  if (!range || (!localMode && range.generation !== activeHome.generation)) return null;
+  if (!range || range.until <= Date.now() || (!localMode && range.generation !== activeHome.generation)) return null;
   return { ...range, celsius: Number(((range.min + range.max) / 2).toFixed(2)), phase: pilotState.rangeStates?.[key] ?? 'waiting' };
+}
+// A fixed temperature held over HomeKit for its duration (local mode only: in the cloud, tado° does it).
+function heldFixed(room) {
+  const fixed = localMode ? pilotState?.settings.fixed?.[`${activeHome?.id}:${room.id}`] : null;
+  return fixed && !(fixed.until <= Date.now()) ? fixed : null;
+}
+// The Tado° Manager schedule of a room (cloud mode only): in the page, it stands in for the tado° programme.
+function roomProgramOf(room) {
+  const program = localMode ? null : pilotState?.settings.programs?.[`${activeHome?.id}:${room.id}`];
+  return program?.generation === activeHome?.generation ? program : null;
+}
+// What it does now (cloud-ranges.mjs), and the command of its slot in force; null when something else applies.
+const programState = room => (roomProgramOf(room) ? pilotState.programStates?.[`${activeHome.id}:${room.id}`] ?? null : null);
+// A temperature chosen by hand goes before the schedule: whether one does now, and the state in words.
+const programPaused = room => ['replaced', 'override', 'paused'].includes(programState(room));
+function programStateText(room, state = programState(room)) {
+  if (!['replaced', 'override'].includes(state)) return t('roomProgram.state.' + state);
+  const until = state === 'replaced' ? heldRange(room)?.until : room.until;
+  return t('roomProgram.state.' + state, { until: until > Date.now() ? t('room.until', { time: whenTime(until) }) : t('roomProgram.noEnd') });
+}
+/* When the programme the room goes back to next changes (timestamp, null when unknown): its Tado° Manager schedule, or
+   the tado° one. */
+const nextChange = room => (roomProgramOf(room) ? pilotState.programNext?.[`${activeHome.id}:${room.id}`] : room.nextBlockAt) ?? null;
+// Whether a command made by hand holds the room, or the app's own timed one (cloud mode).
+const byHand = room => !room.local && !!room.manual && !(Number.isFinite(room.until) && room.until <= Date.now());
+// The slot of the schedule that drives the room now: its own temperature and margin, not the thresholds sent.
+function slotNow(room) {
+  if (programState(room) !== 'running') return null;
+  const { slots, timeZone } = roomProgramOf(room), now = scheduleNow(timeZone);
+  return programDay(slots, WEEK.indexOf(now.day)).find(p => p.from <= now.minute && now.minute < p.to) ?? null;
+}
+/* What is in force in a room, as the settings of its card show it when they open: what was set by hand (a range or a
+   temperature, with what is left of it), the slot of its Tado° Manager schedule, or the setpoint of the tado° programme. */
+function currentSetting(room) {
+  const held = heldRange(room), slot = held ? null : slotNow(room), fixed = heldFixed(room);
+  if (held) return { celsius: held.celsius, delta: Number(((held.max - held.min) / 2).toFixed(2)), hand: true, until: held.until ?? null };
+  if (slot) return { celsius: slot.celsius, delta: slot.delta, hand: false };
+  const { power, celsius, until } = fixed ?? { power: room.power, celsius: room.target, until: room.until };
+  return { celsius: power === 'OFF' ? 'OFF' : Number.isFinite(celsius) ? celsius : null, delta: null,
+    hand: !!fixed || byHand(room), until: until ?? null };
+}
+function runningSlot(room) {
+  const slot = programState(room) === 'running' ? pilotState.slots?.[`${activeHome.id}:${room.id}`] : null;
+  return slot && slot.until > Date.now() ? slot : null;
 }
 // Held, and neither suspended (away) nor overridden by a home action.
 const holding = room => { const range = heldRange(room); return range && !['away', 'manual'].includes(range.phase) ? range : null; };
-const badgeText = room => (!room.online ? t('room.offline') : holding(room) ? t('room.held') : room.local ? (HOMEKIT_MODES.includes(room.homekitMode) ? t('homekit.' + room.homekitMode) : 'HomeKit')
-  : room.manual ? manualText(room) : room.away ? t('room.away') : t('room.schedule'));
+const badgeText = room => (!room.online ? t('room.offline') : holding(room) ? t('room.held') + (holding(room).until ? t('room.until', { time: whenTime(holding(room).until) }) : '') : heldFixed(room) ? manualText({ ...room, ...heldFixed(room), until: heldFixed(room).until ?? null }) : room.local ? (HOMEKIT_MODES.includes(room.homekitMode) ? t('homekit.' + room.homekitMode) : 'HomeKit')
+  : runningSlot(room) ? t('roomProgram.title') : byHand(room) ? manualText(room) : room.away ? t('room.away') : t('room.schedule'));
 // A manual command, with its end when tado° gives it; a setpoint at the room's maximum is a boost.
 function manualText(room) {
   const boost = room.power !== 'OFF' && Number.isFinite(room.target) && Number.isFinite(room.scale?.max) && room.target >= room.scale.max;
-  const until = Number.isFinite(room.until) && room.until > Date.now() ? t('room.until', { time: clockTime(room.until) }) : '';
+  const until = Number.isFinite(room.until) && room.until > Date.now() ? t('room.until', { time: whenTime(room.until) }) : '';
   return (boost ? t('room.boost') : room.power === 'OFF' ? t('room.off') : t('room.manual')) + until;
 }
 const detailsText = room => t('room.details', { humidity: numeric(room.humidity),
@@ -332,12 +376,10 @@ function paintCard(card, room) {
   card.classList.toggle('toned', !!tone);
 }
 
-// The knob of a closed card: the temperature kept, or the room's setpoint when it is known.
+// The knob of a closed card: the temperature in force, when it is known.
 function followSetpoint(knob, room) {
-  const held = heldRange(room);
-  if (held) knob.value = held.celsius;
-  else if (room.power === 'OFF') knob.value = 'OFF';
-  else if (Number.isFinite(room.target)) knob.value = room.target;
+  const { celsius } = currentSetting(room);
+  if (celsius !== null) knob.value = celsius;
 }
 // The front's state fields, updated in place (live values, acknowledged command).
 function showState(card, room) {
@@ -345,7 +387,9 @@ function showState(card, room) {
   paintCard(card, room);
   card.querySelector('.details').textContent = detailsText(room);
   card.querySelector('.heat')?.replaceWith(heatIcon(room));
-  card.querySelector('.badge').textContent = badgeText(room);
+  for (const badge of card.querySelectorAll('.badge')) badge.textContent = badgeText(room);
+  const note = card.querySelector('.program-note');
+  if (note) note.hidden = !programPaused(room);
 }
 
 /* What an acknowledged cloud command changes in the room, until the next reading. The bridge pushes power and setpoint
@@ -490,12 +534,16 @@ function createKnob({ min, max, step, value, label, onEnter, onChange }) {
    at least one minute: the first notch is 15 min), then a last stop, "sans limite" (MANUAL). On the way, a marker at
    the start of the programme's next block ("prochain créneau", NEXT_TIME_BLOCK): the thumb snaps to it when it comes
    near, and the keys stop on it. Its time comes from tado°; unknown, or beyond 12 h, it sits between 12 h and the end.
-   value: { mode: 'TIMER', seconds } | { mode: 'NEXT_TIME_BLOCK' } | { mode: 'MANUAL' }. */
+   value: { mode: 'TIMER', seconds } | { mode: 'NEXT_TIME_BLOCK' } | { mode: 'MANUAL' }.
+   next(): when the programme next changes, and the longest end possible, if any. */
 const SPAN_NOTCH = 15, SPAN_MAX = 720, SPAN_FINITE = 0.84, SPAN_MAGNET = 0.024; // magnet: about ±20 min around the marker
-const spanRatio = minutes => minutes / SPAN_MAX * SPAN_FINITE;
+const spanRatio = minutes => Math.min(1, minutes / SPAN_MAX) * SPAN_FINITE;
 const clockTime = ms => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+// With its day when it is not within a day.
+const whenTime = ms => (ms - Date.now() < 86400000 ? clockTime(ms)
+  : new Date(ms).toLocaleString(locale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }));
 const spanText = minutes => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ' ' + String(minutes % 60).padStart(2, '0') : ''}`);
-function createDuration({ nextBlockAt, label }) {
+function createDuration({ next, label }) {
   const slider = node('div', undefined, 'span-slider');
   slider.tabIndex = 0;
   slider.setAttribute('role', 'slider');
@@ -516,7 +564,7 @@ function createDuration({ nextBlockAt, label }) {
   slider.append(readout, track, ticks);
 
   // Minutes until the next block, recomputed at each opening: the card can stay on screen a long time.
-  let nextMinutes = null;
+  let nextMinutes = null, nextBlockAt = null, capped = false;
   const markerRatio = () => (nextMinutes !== null && nextMinutes <= SPAN_MAX ? spanRatio(nextMinutes) : (SPAN_FINITE + 1) / 2);
   let value = { mode: 'NEXT_TIME_BLOCK' };
   const ratioOf = v => (v.mode === 'MANUAL' ? 1 : v.mode === 'NEXT_TIME_BLOCK' ? markerRatio() : spanRatio(v.seconds / 60));
@@ -527,10 +575,11 @@ function createDuration({ nextBlockAt, label }) {
     // Near an end, the label is aligned on the marker's inner side so it stays inside the card.
     marker.dataset.side = markerRatio() < 0.25 ? 'start' : markerRatio() > 0.75 ? 'end' : '';
     marker.classList.toggle('active', value.mode === 'NEXT_TIME_BLOCK');
-    markerLabel.textContent = t('span.next') + (nextMinutes !== null ? ' · ' + clockTime(nextBlockAt) : '');
+    markerLabel.textContent = t('span.next') + (nextMinutes !== null ? ' · ' + whenTime(nextBlockAt) : '');
     const text = value.mode === 'MANUAL' ? t('span.manual')
-      : value.mode === 'NEXT_TIME_BLOCK' ? t('span.untilNext') + (nextMinutes !== null ? ` (${clockTime(nextBlockAt)})` : t('span.ofSchedule'))
-      : t('span.timer', { span: spanText(value.seconds / 60), time: clockTime(Date.now() + value.seconds * 1000) });
+      : value.mode === 'NEXT_TIME_BLOCK' ? capped ? t('span.capped', { time: whenTime(Date.now() + 86400000) })
+        : t('span.untilNext') + (nextMinutes !== null ? ` (${whenTime(nextBlockAt)})` : t('span.ofSchedule'))
+      : t('span.timer', { span: spanText(Math.ceil(value.seconds / 60)), time: whenTime(Date.now() + value.seconds * 1000) });
     readout.textContent = text;
     slider.setAttribute('aria-valuemin', '0'); slider.setAttribute('aria-valuemax', '100');
     slider.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
@@ -554,7 +603,9 @@ function createDuration({ nextBlockAt, label }) {
   const same = (a, b) => a.mode === b.mode && (a.mode !== 'TIMER' || a.seconds === b.seconds);
   const move = by => {
     const list = stops();
-    const i = list.findIndex(v => same(v, value));
+    let i = list.findIndex(v => same(v, value));
+    // What is left of a temperature set by hand can fall between two notches.
+    if (i < 0) { i = list.findIndex(v => ratioOf(v) > ratioOf(value)); if (by > 0) i--; }
     set(list[Math.min(list.length - 1, Math.max(0, i + by))]);
   };
   const disabled = () => slider.getAttribute('aria-disabled') === 'true';
@@ -584,11 +635,19 @@ function createDuration({ nextBlockAt, label }) {
     event.preventDefault();
   });
   const refresh = () => {
+    ({ at: nextBlockAt, capped = false } = next());
     nextMinutes = Number.isFinite(nextBlockAt) && nextBlockAt > Date.now() ? Math.round((nextBlockAt - Date.now()) / 60000) : null;
     show();
   };
   refresh();
-  return { element: slider, refresh, get value() { return value; }, reset() { set({ mode: 'NEXT_TIME_BLOCK' }); } };
+  return { element: slider, refresh, get value() { return value; },
+    // Back to the default, or to what is left of the temperature set by hand (held).
+    reset(held = null, fallback = 'NEXT_TIME_BLOCK') {
+      refresh();
+      set(!held ? { mode: fallback } : !held.until ? { mode: 'MANUAL' }
+        : Math.abs(held.until - nextBlockAt) < 90000 ? { mode: 'NEXT_TIME_BLOCK' }
+          : { mode: 'TIMER', seconds: Math.max(60, Math.round((held.until - Date.now()) / 1000)) });
+    } };
 }
 
 /* Room cards. The front only shows the room's state; a click (or Enter / Space) on a controllable card flips it, and
@@ -621,6 +680,9 @@ function drawRooms() {
     const front = node('div', undefined, 'face front');
     front.append(heatIcon(room), node('h2', roomName(room)), node('span', badgeText(room), 'badge'),
       node('p', numeric(room.current) + ' °C', 'temperature'), node('p', detailsText(room), 'details'));
+    const note = node('p', t('roomProgram.pausedNote'), 'program-note');
+    note.hidden = !programPaused(room);
+    front.append(note);
     if (room.local && room.lowBattery) front.append(node('p', t('room.lowBattery'), 'battery'));
     if (room.local) {
       front.append(node('p', room.program
@@ -644,56 +706,73 @@ function drawRooms() {
     const back = node('form', undefined, 'face back');
     back.noValidate = true;
     back.inert = true;
-    // The room object follows the live values: the form always starts from the current setpoint.
-    const current = () => (heldRange(room) ? heldRange(room).celsius : room.power === 'OFF' ? 'OFF' : Number.isFinite(room.target) ? room.target : room.scale.min);
+    // The room object follows the live values: the form always starts from what is in force.
+    let setting = currentSetting(room);
+    const current = () => setting.celsius ?? room.scale.min;
     const knob = createKnob({ ...room.scale, value: current(), label: t('room.setpointOf', { name: room.name || t('room.this') }),
       onEnter: () => back.requestSubmit(), onChange: () => showHold() });
     card.knob = knob;
     const label = node('div', undefined, 'setpoint');
     label.append(node('span', t('room.setpoint'), 'setpoint-title'), knob.element);
-    const span = createDuration({ nextBlockAt: room.nextBlockAt, label: t('room.durationOf', { name: room.name || t('room.this') }) });
+    // A fixed temperature over a Tado° Manager schedule is a tado° timer: 24 h at most.
+    const next = () => {
+      const at = nextChange(room);
+      return { at, capped: !!roomProgramOf(room) && !keeping() && at - Date.now() > 86400000 };
+    };
+    let hold, keep;
+    const keeping = () => !!hold && !hold.hidden && keep.checked && !knob.off;
+    const span = createDuration({ next, label: t('room.durationOf', { name: room.name || t('room.this') }) });
     card.duration = span;
     const duration = node('div', undefined, 'duration');
     duration.append(node('span', t('room.duration'), 'setpoint-title'), span.element);
-    // Locally, the bridge applies the room's own tado° duration setting: no choice to offer.
+    if (room.local && !room.resume) duration.append(node('p', t('room.noResume'), 'hint'));
     // Keeping the temperature: with the box ticked, Apply starts (or moves) the range around the knob's temperature.
-    const hold = node('label', undefined, 'hold');
-    const keep = node('input'), keepText = node('span');
+    hold = node('div', undefined, 'hold'); keep = node('input');
+    const keepLabel = node('label'), margin = node('input'), keepRange = node('span', undefined, 'hold-range');
     keep.type = 'checkbox';
-    hold.append(keep, keepText);
+    keepLabel.append(keep, node('span', t('room.keep')));
+    Object.assign(margin, { type: 'number', min: '0.1', max: '5', step: '0.1', required: true });
+    margin.setAttribute('aria-label', t('room.margin', { name: room.name || t('room.this') }));
+    hold.append(keepLabel, margin, node('span', '°C'), keepRange);
+    // The margin typed here; until then, the one in force, or the room's last one (known once loadAutopilot has answered).
+    let marginEdited = false;
     hold.hidden = !room.local && room.type !== 'HEATING';
-    const keeping = () => !hold.hidden && keep.checked && !knob.off;
     function showHold() {
-      const delta = deltaOf(room);
-      keepText.textContent = t('room.keep', { delta: numeric(delta) })
-        + (knob.off ? '' : t('room.keepRange', { min: numeric(knob.value - delta), max: numeric(knob.value + delta) }));
+      if (!marginEdited) margin.value = String(setting.delta ?? deltaOf(room));
+      const delta = margin.valueAsNumber;
+      keepRange.textContent = knob.off || !margin.validity.valid ? '' : t('room.keepRange', { min: numeric(knob.value - delta), max: numeric(knob.value + delta) });
       keep.dataset.blocked = String(knob.off);
       keep.disabled = busy || knob.off;
-      // A kept temperature has no end: it lasts until another choice on the card.
-      duration.hidden = !!room.local || keeping();
+      margin.dataset.blocked = String(!keeping());
+      margin.disabled = busy || !keeping();
+      span.refresh();
     }
     keep.addEventListener('change', showHold);
-    card.resetHold = () => { keep.checked = !!heldRange(room); knob.value = current(); };
+    margin.addEventListener('input', () => { marginEdited = true; showHold(); });
+    card.resetHold = () => { marginEdited = false; setting = currentSetting(room); keep.checked = setting.delta !== null; knob.value = current();
+      span.reset(setting.hand ? setting : null, room.local && !nextChange(room) ? 'MANUAL' : undefined); showHold(); };
     card.showHold = showHold;
-    keep.checked = !!heldRange(room);
-    showHold();
+    card.resetHold();
     const buttons = node('div', undefined, 'buttons');
     // Switching off is the knob's OFF notch, validated with Apply: no separate button.
     const actions = [[t('room.apply'), 'set', null]];
-    if (!room.local) actions.push([t('room.resume'), 'resume', null]);
-    else if (room.resume) actions.push([room.program ? t('room.resume') : t('room.automatic'), 'resume', null]);
+    // One Programme button, which opens the schedule; without one to show, it gives control back directly.
+    if (!canShowProgram(room) && (!room.local || room.resume)) actions.push([t(room.local ? 'room.automatic' : 'room.resume'), 'resume', null]);
     // Validating: the command is sent, and only once it is acknowledged does the card turn back.
     const send = (action, power) => run(async () => {
       if (action === 'set' && keeping()) {
-        const result = await call('autopilotRange', activeHome.id, room.id, knob.value, activeHome.generation);
+        const delta = margin.valueAsNumber;
+        const result = await call('autopilotRange', activeHome.id, room.id, knob.value, activeHome.generation, delta,
+          span.value);
         if (result.cancelled) { say(t('room.cancelled')); return; }
         say(t('room.keepOn', { room: roomName(room) }));
-        if (result.setting) acknowledged(room, 'set', result.setting.power, result.setting.celsius);
+        if (result.setting && acknowledged(room, 'set', result.setting.power, result.setting.celsius)) room.until = result.until ?? null;
         flipCard(card, false);
         await loadAutopilot();
         return;
       }
-      const held = !!heldRange(room);
+      const held = !!heldRange(room), end = span.value.mode === 'TIMER' ? Date.now() + span.value.seconds * 1000
+        : span.value.mode === 'NEXT_TIME_BLOCK' ? (roomProgramOf(room) ? Math.min(nextChange(room), Date.now() + 86400000) : nextChange(room)) : null;
       if (action === 'set') power = knob.off ? 'OFF' : 'ON';
       const result = await call('command', activeHome.id, activeHome.generation, room.id,
         { action, power, temperature: knob.value, mode: span.value.mode, seconds: span.value.seconds });
@@ -701,51 +780,47 @@ function drawRooms() {
       say(t('room.sent'));
       // Deliberately separate command acknowledgement from a potentially failing read: no new reading here (quota),
       // the card shows what the acknowledged command changed.
-      if (acknowledged(room, action, power, knob.value)) showState(card, room);
+      if (acknowledged(room, action, power, knob.value)) {
+        room.until = action === 'set' ? end : null;
+        showState(card, room);
+      }
       flipCard(card, false);
-      if (held) await loadAutopilot();
+      if (held || localMode || roomProgramOf(room)) await loadAutopilot();
     });
     for (const [title, action, power] of actions) {
       const button = node('button', title, action === 'set' ? 'primary' : undefined);
       // Apply is the form's submit (Enter on the knob); the others send their own command.
       button.type = action === 'set' ? 'submit' : 'button';
       if (button.type === 'button') button.addEventListener('click', () => send(action, power));
-      // Programme is split: three quarters resume the programme, the last quarter only shows it (read-only).
-      if (action === 'resume' && canShowSchedule(room)) {
-        const split = node('div', undefined, 'split');
-        const view = node('button', undefined, 'split-view');
-        view.type = 'button';
-        view.append(homeIcon(['M4 6h16v14H4z', 'M4 10h16', 'M8 3v5', 'M16 3v5', 'M8 14h3', 'M8 17h6']));
-        view.setAttribute('aria-label', t('room.viewSchedule', { name: room.name || t('room.this') }));
-        view.title = room.local ? t('room.viewCopy') : t('room.viewTado');
-        view.addEventListener('click', () => run(() => showSchedule(room)));
-        split.append(button, view);
-        buttons.append(split);
-        continue;
-      }
       buttons.append(button);
     }
-    if (!localMode && room.type === 'HEATING' && room.controllable) {
-      const program = node('button', t('roomProgram.title'));
+    if (canShowProgram(room)) {
+      const program = node('button', t('room.resume'));
       program.type = 'button';
-      program.addEventListener('click', () => run(() => showRoomProgram(room)));
+      program.addEventListener('click', () => run(() => showProgram(room)));
       buttons.append(program);
     }
-    back.addEventListener('submit', event => { event.preventDefault(); send('set'); });
-    // Cancelling: nothing is sent, the form gets back the room's values.
-    const cancel = () => { card.resetHold(); span.reset(); flipCard(card, false); };
-    const close = node('button', t('common.cancel'), 'cancel');
+    back.addEventListener('submit', event => {
+      event.preventDefault();
+      // Checked here, before run() disables the field.
+      if (!keeping() || margin.reportValidity()) send('set');
+    });
+    // Closing: nothing is sent, the form gets back the room's values.
+    const cancel = () => { card.resetHold(); flipCard(card, false); };
+    const close = node('button', t('common.close'), 'cancel');
     close.type = 'button';
     close.dataset.free = 'true';
     close.addEventListener('click', cancel);
     back.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); cancel(); } });
-    back.append(node('h2', roomName(room)), label, hold, duration, buttons, close);
+    // What drives the room now, as on the front.
+    back.append(node('h2', roomName(room)), node('span', badgeText(room), 'badge'), label, hold, duration, buttons, close);
     inner.append(back);
 
     const open = () => {
       if (card.classList.contains('flipped')) return;
       const other = openCard();
       if (other) other.querySelector('.back button.cancel').click();
+      card.resetHold();
       flipCard(card, true);
     };
     front.addEventListener('click', open);
@@ -842,11 +917,10 @@ function drawDevices() {
    Four buttons side by side: away / back home, Programme, Boost and OFF. Each is one request, confirmed natively.
    The presence button follows the last reading (and what an acknowledged action changed): the home is away when its
    rooms say so (classic homes; unknown on tado° X until an action). */
-/* Read-only programme viewer: the timetable of a heating room, one 24-hour band per day type. In cloud mode it is read
-   from tado° (two requests, then kept five minutes); in local mode it is the copy made for the autopilot. */
+/* The schedule of a heating room, in one window: its Tado° Manager slots to edit, drawn over the tado° programme. That one
+   is read from tado° (two requests, then kept five minutes); in local mode it is the copy made for the autopilot, and
+   nothing can be edited. */
 const SCHEDULE_DAYS = ['MONDAY_TO_SUNDAY', 'MONDAY_TO_FRIDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
-const WEEK = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
-const dayMinutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 function canShowSchedule(room) {
   if (room.local) return !!room.program;
   return activeHome?.generation === 'CLASSIC' && room.type === 'HEATING';
@@ -861,26 +935,193 @@ function scheduleNow(timeZone) {
   const day = WEEK[['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.weekday)];
   return { day, minute: Number(parts.hour) * 60 + Number(parts.minute) };
 }
-function todayType(timetable, day) {
-  if (timetable === 0) return 'MONDAY_TO_SUNDAY';
-  if (timetable === 2) return day;
-  return day === 'SATURDAY' || day === 'SUNDAY' ? day : 'MONDAY_TO_FRIDAY';
-}
-// The programme shown in the dialog, so that a change of language can draw it again.
-let scheduleShown = null;
-$('schedule').addEventListener('close', () => { scheduleShown = null; });
-async function showSchedule(room) {
+const canEditProgram = room => !localMode && room.type === 'HEATING' && room.controllable;
+const canShowProgram = room => canEditProgram(room) || canShowSchedule(room);
+// The room whose schedule is open: { id, generation, room, target, editable, timeZone, schedule, failure }.
+let programFor = null;
+async function showProgram(room) {
+  const { id, generation } = activeHome, editable = canEditProgram(room);
   say(t('schedule.reading'));
-  const schedule = await call('schedule', activeHome.id, activeHome.generation, room.id);
+  const { slots, timeZone } = editable ? await call('roomProgramGet', id, generation, room.id) : { slots: [], timeZone: null };
+  let schedule = null, failure = null;
+  // The tado° programme is only the background: without it (tado° X, quota), the slots can still be edited.
+  if (canShowSchedule(room)) {
+    try { schedule = await call('schedule', id, generation, room.id); }
+    catch (error) { if (!editable || error.message === 'STALE') throw error; failure = error; }
+  }
   say('');
-  scheduleShown = { room, schedule };
-  renderSchedule(room, schedule);
-  $('schedule').showModal();
+  programFor = { id, generation, room: room.id, target: room, editable, timeZone, schedule, failure };
+  programSlots.replaceChildren();
+  slots.forEach(slot => addProgramSlot(slot));
+  showProgramError('');
+  $('schedule-days').replaceChildren();
+  drawProgram();
+  $('room-program').showModal();
+  // The focus goes to the first control: start from the top all the same.
+  $('room-program').scrollTop = 0;
 }
-function renderSchedule(room, schedule) {
+// The whole window, in the current language; the slots being edited are left as they are.
+function drawProgram() {
+  const { target, editable, timeZone } = programFor;
+  $('room-program-title').textContent = t(editable ? 'roomProgram.title' : 'schedule.title') + ' · ' + roomName(target);
+  $('room-program-form').hidden = $('room-program-files').hidden = $('room-program-save').hidden = !editable;
+  $('room-program').classList.toggle('read-only', !editable);
+  $('room-program-note').textContent = editable ? t('roomProgram.note', { timeZone }) : '';
+  $('room-program-cloud').textContent = t(localMode ? 'schedule.resume' : 'roomProgram.release');
+  $('room-program-cloud').hidden = localMode && !target.resume;
+  $('room-program-close').textContent = t('common.close');
+  showProgramState();
+  drawSlots();
+}
+// The slots as they are in the editor, over the tado° programme. While one is incomplete, the last drawing stays.
+function drawSlots() {
+  if (!programFor) return;
+  const { target, timeZone, schedule, failure } = programFor;
+  const slots = [...programSlots.children].map(readSlot);
+  if (slots.some(slot => !slot.start || !slot.end || !Number.isFinite(slot.celsius)) || programProblem(slots)) return;
+  if (slots.length) renderProgram({ slots, timeZone }, schedule, failure);
+  else if (schedule) renderSchedule(schedule);
+  else {
+    $('schedule-days').replaceChildren();
+    $('schedule-meta').textContent = '';
+    $('schedule-note').textContent = t('roomProgram.noCloud') + (failure ? ' ' + errorText(failure) : '');
+  }
+}
+// What really drives the room now; follows each pass of the pilot.
+function showProgramState() {
+  if (!programFor) return;
+  const room = rooms.find(r => r.id === programFor.room) ?? programFor.target;
+  const line = $('schedule-state'), own = !!roomProgramOf(room), state = programState(room);
+  line.hidden = !programFor.editable || (own && !state);
+  line.textContent = state ? programStateText(room) : t('roomProgram.none');
+  line.dataset.state = state ?? '';
+  // Outside the slots, a command made by hand holds the room all the same.
+  $('room-program-resume').hidden = !own || !(programPaused(room) || (state === 'off' && byHand(room)));
+}
+/* Ends what was set by hand. The room goes back to its Tado° Manager schedule or, with cloud, to the tado° programme for
+   good: its slots are deleted. In local mode, it goes back to the copied programme. */
+function leaveHand(cloud) {
+  if (!programFor) return;
+  const { id, generation, target } = programFor;
+  void run(async () => {
+    showProgramError('');
+    let result;
+    try { result = await call('command', id, generation, target.id, { action: 'resume', ...(cloud ? { cloud: true } : {}) }); }
+    catch (error) {
+      if (error.message === 'STALE') throw error;
+      showProgramError(errorText(error));
+      return;
+    }
+    if (result.cancelled) { showProgramError(t('room.cancelled')); return; }
+    $('room-program').close();
+    const card = $('rooms').querySelector(`article[data-room="${target.id}"]`);
+    if (result.program) {
+      if (result.setting) acknowledged(target, 'set', result.setting.power, result.setting.celsius);
+    } else if (acknowledged(target, 'resume', null, target.target)) {
+      target.until = null;
+      if (card) showState(card, target);
+    }
+    if (card) flipCard(card, false);
+    await loadAutopilot();
+    say(t(result.program ? 'roomProgram.resumed' : cloud ? 'roomProgram.released' : 'room.sent'));
+  });
+}
+$('room-program-resume').addEventListener('click', () => leaveHand(false));
+$('room-program-cloud').addEventListener('click', () => leaveHand(!localMode));
+const clockOf = minute => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+function daysName(days) {
+  if (days.length === 7) return t('schedule.day.MONDAY_TO_SUNDAY');
+  if (days.join() === '1,2,3,4,5') return t('schedule.day.MONDAY_TO_FRIDAY');
+  return days.map(day => t('schedule.day.' + WEEK[day])).join(', ');
+}
+/* One day: temperature over 24 hours. The tado° programme is the dashed outline behind; the slots cover it, each a bar up
+   to its setpoint in the colour of its temperature, with the band of its margin around the top. */
+const PLOT = { left: 30, right: 474, top: 12, bottom: 116 };
+function programChart({ program, cloud }, scale, minuteNow) {
+  const x = minute => PLOT.left + minute / DAY_MINUTES * (PLOT.right - PLOT.left);
+  const y = celsius => PLOT.bottom - (celsius - scale.min) / (scale.max - scale.min) * (PLOT.bottom - PLOT.top);
+  const svg = svgNode('svg', { viewBox: '0 0 480 134', class: 'prog-chart', 'aria-hidden': 'true' });
+  for (let c = Math.ceil(scale.min / scale.step) * scale.step; c <= scale.max; c += scale.step) {
+    svg.append(svgNode('line', { x1: PLOT.left, x2: PLOT.right, y1: y(c), y2: y(c), class: 'prog-grid' }));
+    const label = svgNode('text', { x: PLOT.left - 5, y: y(c) + 3, 'text-anchor': 'end', class: 'prog-axis' });
+    label.textContent = c + '°';
+    svg.append(label);
+  }
+  for (const hour of [0, 6, 12, 18, 24]) {
+    const label = svgNode('text', { x: x(hour * 60), y: 129, 'text-anchor': hour === 24 ? 'end' : hour ? 'middle' : 'start', class: 'prog-axis' });
+    label.textContent = hour + ' h';
+    svg.append(label);
+  }
+  // Switched off in tado°: along the bottom.
+  let outline = '', last = null;
+  for (const b of cloud) {
+    const top = b.celsius === null ? PLOT.bottom : y(b.celsius);
+    svg.append(svgNode('rect', { x: x(b.from), y: top, width: x(b.to) - x(b.from), height: PLOT.bottom - top, class: 'prog-cloud' }));
+    outline += `${last === b.from ? 'L' : 'M'}${x(b.from)} ${top}H${x(b.to)}`;
+    last = b.to;
+  }
+  for (const p of program) {
+    const left = x(p.from), width = x(p.to) - left, bar = svgNode('g', { class: 'prog-slot' });
+    bar.style.setProperty('--seg-tone', `rgb(${toneOf(p.celsius)})`);
+    bar.append(svgNode('rect', { x: left, y: y(p.celsius), width, height: PLOT.bottom - y(p.celsius), class: 'prog-bar' }));
+    if (p.delta !== null) {
+      const high = y(p.celsius + p.delta);
+      bar.append(svgNode('rect', { x: left, y: high, width, height: y(p.celsius - p.delta) - high, class: 'prog-margin' }));
+    }
+    bar.append(svgNode('line', { x1: left, x2: left + width, y1: y(p.celsius), y2: y(p.celsius), class: 'prog-top' }));
+    svg.append(bar);
+  }
+  // Over the bars, so that what the slots replace can still be read.
+  if (outline) svg.append(svgNode('path', { d: outline, class: 'prog-outline' }));
+  for (const p of program) {
+    if (x(p.to) - x(p.from) < 34) continue;
+    const label = svgNode('text', { x: (x(p.from) + x(p.to)) / 2, y: PLOT.bottom - 6, 'text-anchor': 'middle', class: 'prog-value' });
+    label.textContent = numeric(p.celsius) + '°';
+    svg.append(label);
+  }
+  if (minuteNow !== null) svg.append(svgNode('line', { x1: x(minuteNow), x2: x(minuteNow), y1: PLOT.top - 6, y2: PLOT.bottom, class: 'prog-now' }));
+  return svg;
+}
+function renderProgram(program, schedule, failure) {
+  const now = scheduleNow(program.timeZone), today = WEEK.indexOf(now.day);
+  $('schedule-meta').textContent = t('roomProgram.viewMeta');
+  const groups = programWeek(program.slots, schedule);
+  // The same temperature axis for every day, so that they compare.
+  const values = groups.flatMap(g => [...g.program.flatMap(p => [p.celsius - (p.delta ?? 0), p.celsius + (p.delta ?? 0)]),
+    ...g.cloud.map(b => b.celsius).filter(Number.isFinite)]);
+  const scale = { min: Math.floor(Math.min(...values)) - 2, max: Math.ceil(Math.max(...values)) + 1 };
+  scale.step = scale.max - scale.min > 12 ? 5 : 2;
+  const legend = node('div', undefined, 'prog-legend');
+  legend.append(node('span', t('roomProgram.title'), 'prog-key own'));
+  if (schedule) legend.append(node('span', t('roomProgram.cloud'), 'prog-key cloud'));
+  $('schedule-days').replaceChildren(legend, ...groups.map(group => {
+    const isToday = group.days.includes(today);
+    const day = node('section', undefined, 'sched-day' + (isToday ? ' today' : ''));
+    const title = node('h3', daysName(group.days));
+    if (isToday) title.append(node('span', t('schedule.today'), 'sched-today'));
+    const list = node('ul', undefined, 'sched-list');
+    for (const p of group.applied) {
+      const current = isToday && p.from <= now.minute && now.minute < p.to, off = p.celsius === null;
+      const item = node('li', undefined, [p.source === 'cloud' ? 'from-cloud' : '', current ? 'now' : ''].filter(Boolean).join(' '));
+      const swatch = node('span', undefined, 'sched-swatch' + (off ? ' off' : ''));
+      if (!off) swatch.style.setProperty('--seg-tone', `rgb(${toneOf(p.celsius)})`);
+      item.append(swatch, node('span', `${clockOf(p.from)} – ${clockOf(p.to)}`, 'sched-time'),
+        node('strong', off ? t('room.off') : `${numeric(p.celsius)} °C${p.delta ? ` ± ${numeric(p.delta)}` : ''}`),
+        node('span', p.source === 'cloud' ? 'tado°' : 'Tado° Manager', 'sched-source'));
+      if (current) item.append(node('span', t('schedule.now'), 'sched-now'));
+      list.append(item);
+    }
+    if (!group.applied.length) list.append(node('li', t('roomProgram.noSlot')));
+    day.append(title, programChart(group, scale, isToday ? now.minute : null), list);
+    return day;
+  }));
+  $('schedule-note').textContent = schedule
+    ? t('roomProgram.cloudNote', { when: new Date(schedule.readAt).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) })
+    : t('roomProgram.noCloud') + (failure ? ' ' + errorText(failure) : '');
+}
+function renderSchedule(schedule) {
   const now = scheduleNow(schedule.timeZone);
   const today = todayType(schedule.timetable, now.day);
-  $('schedule-title').textContent = t('schedule.titleOf', { name: roomName(room) });
   $('schedule-meta').textContent = [0, 1, 2].includes(schedule.timetable) ? t('schedule.type.' + schedule.timetable) : '';
   const days = [...new Set(schedule.blocks.map(b => b.dayType))]
     .sort((a, b) => SCHEDULE_DAYS.indexOf(a) - SCHEDULE_DAYS.indexOf(b));
@@ -921,15 +1162,34 @@ function renderSchedule(room, schedule) {
   $('schedule-note').textContent = schedule.source === 'copy' ? t('schedule.copyNote', { when }) : t('schedule.tadoNote', { when });
 }
 
-const programDays = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
 const programSlots = $('room-program-slots');
-let programFor = null;
 $('room-program').addEventListener('close', () => { programFor = null; });
 $('room-program-close').addEventListener('click', () => $('room-program').close());
-$('room-program-add').addEventListener('click', () => addProgramSlot());
-function addProgramSlot(slot = { days: [1, 2, 3, 4, 5], start: '07:00', end: '09:00', celsius: 20, delta: null }) {
+$('room-program-add').addEventListener('click', () => { addProgramSlot(); drawSlots(); programSlots.lastElementChild?.scrollIntoView({ block: 'nearest' }); });
+$('room-program-form').addEventListener('input', () => drawSlots());
+/* A new slot follows the last one of the editor, on the same days. It starts with the margin set on the room's card; a
+   saved one keeps its own, or none. Setpoint and margin follow the thermostat's step. */
+function slotScale() {
+  const { min = 5, max = 30, step = 0.1 } = programFor?.target.scale ?? {};
+  return { min: Math.max(5, min), max: Math.min(30, max), step };
+}
+function newSlot() {
+  const { min, max, step } = slotScale();
+  const margin = programFor ? deltaOf(programFor.target) : DEFAULT_DELTA;
+  const last = programSlots.lastElementChild ? readSlot(programSlots.lastElementChild) : null;
+  const start = last?.end || '07:00';
+  return { days: last?.days.length ? last.days : [1, 2, 3, 4, 5], start, end: clockOf((dayMinutes(start) + 120) % DAY_MINUTES),
+    celsius: Math.min(Math.max(20, min), max), delta: Number((Math.max(1, Math.round(margin / step)) * step).toFixed(1)) };
+}
+const readSlot = block => ({
+  days: [...block.querySelectorAll('input[type="checkbox"]:checked')].map(input => Number(input.value)),
+  start: block.querySelector('[name="start"]').value, end: block.querySelector('[name="end"]').value,
+  celsius: block.querySelector('[name="celsius"]').valueAsNumber,
+  delta: block.querySelector('[name="delta"]').valueAsNumber || null,
+});
+function addProgramSlot(slot = newSlot()) {
   const block = node('fieldset', undefined, 'room-program-slot');
-  block.append(node('legend', t('roomProgram.slot')));
+  block.append(node('legend'));
   const days = node('div', undefined, 'room-program-days');
   for (const index of [1, 2, 3, 4, 5, 6, 0]) {
     const label = node('label');
@@ -937,7 +1197,7 @@ function addProgramSlot(slot = { days: [1, 2, 3, 4, 5], start: '07:00', end: '09
     toggle.type = 'checkbox';
     toggle.value = String(index);
     toggle.checked = slot.days.includes(index);
-    label.append(toggle, document.createTextNode(t('schedule.day.' + programDays[index])));
+    label.append(toggle, document.createTextNode(t('schedule.day.' + WEEK[index])));
     days.append(label);
   }
   block.append(days);
@@ -950,49 +1210,98 @@ function addProgramSlot(slot = { days: [1, 2, 3, 4, 5], start: '07:00', end: '09
     input.type = type; input.name = name;
     input.value = value ?? ''; input.required = name !== 'delta';
     if (type === 'number') {
-      input.step = name === 'delta' ? '0.1' : 'any';
-      input.min = name === 'delta' ? '0.1' : '5';
-      input.max = name === 'delta' ? '5' : '30';
+      const { min, max, step } = slotScale();
+      input.step = String(step);
+      input.min = String(name === 'delta' ? step : min);
+      input.max = name === 'delta' ? '5' : String(max);
     }
     label.append(input);
     fields.append(label);
   }
   const remove = node('button', t('roomProgram.remove'));
   remove.type = 'button';
-  remove.addEventListener('click', () => block.remove());
+  remove.addEventListener('click', () => { block.remove(); showProgramError(''); numberSlots(); drawSlots(); });
   fields.append(remove);
   block.append(fields);
   if (programSlots.childElementCount < 48) programSlots.append(block);
+  numberSlots();
 }
-async function showRoomProgram(room) {
-  const { id, generation } = activeHome;
-  const { slots, timeZone } = await call('roomProgramGet', id, generation, room.id);
-  programFor = { id, generation, room: room.id };
-  $('room-program-title').textContent = t('roomProgram.title') + ' · ' + roomName(room);
-  $('room-program-note').textContent = t('roomProgram.note', { timeZone });
-  $('room-program-error').textContent = '';
-  programSlots.replaceChildren();
-  slots.forEach(addProgramSlot);
-  $('room-program').showModal();
+function numberSlots() {
+  [...programSlots.children].forEach((block, i) => { block.querySelector('legend').textContent = t('roomProgram.slot', { n: i + 1 }); });
+}
+/* Export: the slots as they are in the editor, saved or not. Import: they replace those of the editor, and apply only once
+   saved; closing the window drops them. */
+async function programFileAction(action) {
+  const opened = programFor;
+  showProgramError('');
+  try { return { opened, result: await action() }; }
+  catch (error) {
+    if (error.message === 'STALE') throw error;
+    showProgramError(errorText(error));
+    return {};
+  }
+}
+$('room-program-export').addEventListener('click', () => {
+  if (!programFor || !$('room-program-form').reportValidity()) return;
+  const slots = programToSave();
+  if (!slots) return;
+  if (!slots.length) { showProgramError(t('roomProgram.nothingToExport')); return; }
+  const { timeZone, target } = programFor;
+  void run(async () => {
+    const { opened, result } = await programFileAction(() => call('roomProgramExport', { timeZone, slots }, target.name));
+    if (result?.file && programFor === opened) showProgramError(t('roomProgram.exported', { file: result.file }), [], true);
+  });
+});
+$('room-program-import').addEventListener('click', () => {
+  if (programFor) void run(async () => {
+    const { opened, result } = await programFileAction(() => call('roomProgramImport'));
+    if (!result?.slots || programFor !== opened) return;
+    programSlots.replaceChildren();
+    result.slots.forEach(slot => addProgramSlot(slot));
+    drawSlots();
+    showProgramError(t('roomProgram.imported', { n: result.slots.length, file: result.file }), [], true);
+  });
+});
+// The slots of the editor, or null once told why they cannot be used.
+function programToSave() {
+  const slots = [...programSlots.children].map(readSlot), problem = programProblem(slots);
+  if (!problem) return slots;
+  showProgramError(t('roomProgram.bad.' + problem.reason, { rows: problem.rows.map(i => i + 1).join(' + ') }), problem.rows);
+  return null;
+}
+// Why the slots cannot be saved, in view, with the rows concerned; or a notice (info).
+function showProgramError(text, rows = [], info = false) {
+  const line = $('room-program-error');
+  line.classList.toggle('info', info);
+  line.textContent = text;
+  [...programSlots.children].forEach((block, i) => block.classList.toggle('refused', rows.includes(i)));
+  if (text) (programSlots.children[rows.at(-1)] ?? line).scrollIntoView({ block: 'nearest' });
 }
 $('room-program-form').addEventListener('submit', event => {
   event.preventDefault();
   if (!programFor) return;
-  const { id, generation, room } = programFor;
+  const { id, generation, room, target } = programFor;
+  const slots = programToSave();
+  if (!slots) return;
   void run(async () => {
-    $('room-program-error').textContent = '';
-    const slots = [...programSlots.children].map(block => ({
-      days: [...block.querySelectorAll('input[type="checkbox"]:checked')].map(input => Number(input.value)),
-      start: block.querySelector('[name="start"]').value, end: block.querySelector('[name="end"]').value,
-      celsius: block.querySelector('[name="celsius"]').valueAsNumber,
-      delta: block.querySelector('[name="delta"]').valueAsNumber || null,
-    }));
-    try {
-      const result = await call('roomProgramSet', id, generation, room, slots);
-      if (result.applied) { $('room-program').close(); say(t('roomProgram.saved')); }
-    } catch (error) {
-      if (error.message !== 'STALE') $('room-program-error').textContent = errorText(error);
+    showProgramError('');
+    let result;
+    try { result = await call('roomProgramSet', id, generation, room, slots); }
+    catch (error) {
+      if (error.message === 'STALE') throw error;
+      showProgramError(errorText(error));
+      return;
     }
+    if (!result.applied) { showProgramError(t(result.empty ? 'roomProgram.nothing' : 'roomProgram.cancelled')); return; }
+    $('room-program').close();
+    // Saved: out of the room's settings too, back to the front of its card.
+    const card = $('rooms').querySelector(`article[data-room="${target.id}"]`);
+    if (card) flipCard(card, false);
+    if (result.setting) acknowledged(target, 'set', result.setting.power, result.setting.celsius);
+    await loadAutopilot();
+    const failed = !!result.error || ['retry', 'waiting'].includes(result.state);
+    const text = !result.program ? t('roomProgram.removed') : t('roomProgram.saved') + ' ' + programStateText(target, result.state);
+    say(text + (result.error ? ' ' + errorText(new Error(result.error)) : ''), failed);
   });
 });
 
@@ -1362,36 +1671,23 @@ function showLocalState(tone, label) {
 let autopilotOpened = false;
 function renderAutopilot(state) { keepScroll(() => drawAutopilot(state), $('ap-journal')); }
 
-// One room of the settings: its delta, and what the range does. It is turned on and off on the room's card.
-function rangeRow(homeId, room, delta, stuck, generation) {
+// One kept room in the settings: what its range does. It is set on the room's card.
+function rangeRow(homeId, { id, name, stuck }, generation) {
   const row = node('div', undefined, 'ap-range-row');
-  row.dataset.room = room.id;
-  const label = node('label');
-  const input = node('input');
-  Object.assign(input, { type: 'number', min: '0.1', max: '5', step: '0.1', required: true, value: String(delta) });
-  label.append(node('strong', room.name), node('span', '±'), input, node('span', '°C'));
+  row.dataset.room = id;
   const status = node('span', undefined, 'hint ap-range-status');
   status.setAttribute('role', 'status');
-  const change = (notice, ...request) => run(async () => {
-    try {
-      const result = await call(...request);
-      if (result.applied) say(t(notice, { room: room.name }));
-    } finally {
-      // Draw the saved value again, also after a refusal.
-      delete $('ap-range-rooms').dataset.signature;
-      await loadAutopilot();
-    }
-  });
-  input.addEventListener('change', () => {
-    if (input.reportValidity()) change('ap.range.saved', 'autopilotDelta', homeId, room.id, input.valueAsNumber);
-  });
-  row.append(label, status);
+  row.append(node('strong', name), status);
   // A room that can no longer be controlled has no controls on its card.
   if (stuck) {
     const disable = node('button', t('ap.range.disable'));
     disable.type = 'button';
-    disable.addEventListener('click', () => change(localMode ? 'ap.range.removed' : 'ap.range.cloudRemoved',
-      'autopilotRange', homeId, room.id, null, generation));
+    disable.addEventListener('click', () => run(async () => {
+      try {
+        const result = await call('autopilotRange', homeId, id, null, generation);
+        if (result.applied) say(t(localMode ? 'ap.range.removed' : 'ap.range.cloudRemoved', { room: name }));
+      } finally { await loadAutopilot(); }
+    }));
     row.append(disable);
   }
   return row;
@@ -1404,32 +1700,37 @@ function drawRanges(state) {
   const { id: homeId, generation } = activeHome;
   $('ap-range-cloud-hint').hidden = localMode;
   $('ap-range-cloud-hint').textContent = t(state.bridge ? 'ap.range.bridgeHint' : 'ap.range.cloudHint');
-  const eligible = new Map(rooms.filter(room => (localMode || room.type === 'HEATING') && (room.controllable || heldRange(room)))
-    .map(room => [room.id, { id: room.id, name: roomName(room), controllable: !!room.controllable }]));
-  for (const key of Object.keys(state.settings.ranges ?? {})) {
-    const [home, id] = key.split(':').map(Number);
-    if (home === homeId && !eligible.has(id) && heldRange({ id })) eligible.set(id, { id, name: t('room.name', { id }), controllable: false });
-  }
-  const items = [...eligible.values()].map(room => [room, deltaOf(room), !room.controllable && !!heldRange(room)]);
+  const order = id => { const i = rooms.findIndex(room => room.id === id); return i < 0 ? Infinity : i; };
+  const items = Object.keys(state.settings.ranges ?? {}).map(key => key.split(':').map(Number))
+    .filter(([home, id]) => home === homeId && heldRange({ id }))
+    .sort(([, a], [, b]) => (order(a) === order(b) ? a - b : order(a) - order(b)))
+    .map(([, id]) => {
+      const room = rooms.find(r => r.id === id);
+      return { id, name: room ? roomName(room) : t('room.name', { id }), stuck: !room?.controllable };
+    });
   const list = $('ap-range-rooms');
-  // Keep edits in progress when a periodic refresh only updates the status.
+  // Only the status changes at a periodic refresh: the rows stay.
   const signature = JSON.stringify([homeId, generation, localMode, lang, items]);
   if (list.dataset.signature !== signature) {
     list.dataset.signature = signature;
-    list.replaceChildren(...items.map(([room, delta, stuck]) => rangeRow(homeId, room, delta, stuck, generation)));
+    list.replaceChildren(...items.map(item => rangeRow(homeId, item, generation)));
     if (!items.length) list.append(node('p', t('ap.range.none'), 'hint'));
   }
   for (const row of list.querySelectorAll('.ap-range-row')) {
     const range = heldRange({ id: Number(row.dataset.room) });
-    const label = range ? t('ap.range.status', { min: numeric(range.min), max: numeric(range.max), phase: t('ap.range.' + range.phase) })
-      : t('ap.range.inactive');
+    const label = t('ap.range.status', { min: numeric(range.min), max: numeric(range.max), phase: t('ap.range.' + range.phase) })
+      + (range.until ? ' ·' + t('room.until', { time: whenTime(range.until) }) : '');
     const status = row.querySelector('.ap-range-status');
     if (status.textContent !== label) status.textContent = label;
   }
+  showProgramState();
   // The cards follow; an open one keeps what the user set.
   for (const room of rooms) {
     const card = $('rooms').querySelector(`article[data-room="${room.id}"]`);
     if (!card) continue;
+    // The slot in force, sent since the last reading.
+    const slot = runningSlot(room);
+    if (slot) Object.assign(room, { manual: true, power: slot.power, until: slot.until, ...(slot.power === 'ON' ? { target: slot.celsius } : {}) });
     showState(card, room);
     if (card.classList.contains('flipped')) card.showHold?.(); else card.resetHold?.();
   }
@@ -1642,7 +1943,7 @@ function relabel() {
   if (rooms.length && !openCard()) renderRooms();
   if (historyData) renderHistory();
   renderQuota(); void updateCosts();
-  if (scheduleShown) renderSchedule(scheduleShown.room, scheduleShown.schedule);
+  if (programFor) drawProgram();
   if (localShown && !$('local-panel').hidden) renderLocal(localShown);
   if (sessionShown) { void loadAutopilot(); void updateCopy(); }
   void updateBanner();

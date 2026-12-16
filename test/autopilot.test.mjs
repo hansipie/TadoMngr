@@ -396,3 +396,77 @@ test('the journal keeps only known reasons and lists the most recent first, opti
     assert.equal((await reread.list({ since: 1500 })).length, 1);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('over HomeKit, a range with an end gives the room back to its programme, once', async t => {
+  const p = await pilot([room({ current: 18, target: 18 }), room({ id: 2, current: 18, target: 18 })], { enabled: false });
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  const resumed = [];
+  let fail = true;
+  p.local.resumeRoom = async (home, id, celsius) => {
+    if (fail) { fail = false; throw new ProtocolError('LOCAL_WRITE_FAILED'); }
+    resumed.push([home, id, celsius]);
+    p.rooms[0].target = 20;
+    return { power: 'ON', celsius: 20 };
+  };
+  const until = p.at() + 30 * MIN;
+  await p.autopilot.updateRange(42, p.rooms[0], { min: 19, max: 21, until });
+  await p.autopilot.updateRange(42, p.rooms[1], { min: 19, max: 21, until });
+  assert.equal((await p.file.load()).ranges['42:1'].until, until, 'kept across a restart');
+  await p.autopilot.tick();
+  assert.deepEqual(p.writes, [[1, 'ON', 21], [2, 'ON', 21]]);
+  p.rooms[1].target = 23; // Changed elsewhere: left alone at the end.
+  p.advance(30 * MIN);
+  assert.equal(p.autopilot.driving, false);
+  await p.autopilot.tick();
+  assert.deepEqual([resumed, Object.keys(p.autopilot.settings.ranges)], [[], ['42:1']], 'a failed write is tried again');
+  p.advance(6 * MIN); await p.autopilot.tick(); await p.autopilot.tick();
+  assert.deepEqual([resumed, p.autopilot.settings.ranges, p.writes.length], [[[42, 1, 20]], {}, 2]);
+});
+
+test('with the copied programmes on, the block in force follows the end of a range', async t => {
+  const p = await pilot([room({ current: 18 })]);
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  p.local.resumeRoom = async () => { throw new Error('not needed'); };
+  await p.autopilot.updateRange(42, p.rooms[0], { min: 21, max: 23, until: p.at() + 30 * MIN });
+  await p.autopilot.tick();
+  p.advance(31 * MIN); await p.autopilot.tick();
+  assert.deepEqual([p.writes, p.autopilot.settings.ranges], [[[1, 'ON', 23], [1, 'ON', 20]], {}]);
+});
+
+test('over HomeKit, a fixed temperature is held for its duration, unless someone changes it', async t => {
+  const p = await pilot([room({ target: 22 }), room({ id: 2, target: 22 }), room({ id: 3, target: 22, program: null, resume: false })], { enabled: false });
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  const resumed = [];
+  p.local.resumeRoom = async (home, id) => { resumed.push(id); p.rooms.find(r => r.id === id).target = 20; return { power: 'ON', celsius: 20 }; };
+  const until = p.at() + 60 * MIN;
+  for (const r of p.rooms) await p.autopilot.updateFixed(42, r, { power: 'ON', celsius: 22, until });
+  assert.equal((await p.file.load()).fixed['42:1'].until, until, 'kept across a restart');
+  await p.autopilot.tick();
+  assert.equal(p.writes.length, 0, 'already applied by the command');
+  // tado° ends the first by its own setting (the programme is at 20); someone turns the second to 18.
+  p.rooms[0].target = 20; p.rooms[1].target = 18; p.rooms[2].target = 17;
+  for (let i = 0; i < 4; i++) { p.advance(MIN); await p.autopilot.tick(); }
+  assert.deepEqual(p.writes, [[1, 'ON', 22], [3, 'ON', 22]]);
+  assert.deepEqual(Object.keys(p.autopilot.settings.fixed), ['42:1', '42:3']);
+  p.advance(60 * MIN); await p.autopilot.tick(); await p.autopilot.tick();
+  assert.deepEqual([resumed, p.autopilot.settings.fixed, p.writes.length], [[1, 3], {}, 2]);
+});
+
+test('a fixed temperature goes before the copied programmes, replaces a range and ends with the cloud', async t => {
+  const p = await pilot([room({ target: 22 })]);
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  await p.autopilot.updateRange(42, p.rooms[0], { min: 19, max: 21 });
+  await p.autopilot.updateFixed(42, p.rooms[0], { power: 'OFF', until: p.at() + 30 * MIN });
+  p.rooms[0].power = 'OFF';
+  assert.deepEqual(p.autopilot.settings.ranges, {});
+  p.advance(5 * MIN); await p.autopilot.tick();
+  assert.equal(p.writes.length, 0);
+  p.advance(30 * MIN); await p.autopilot.tick();
+  assert.deepEqual([p.writes, p.autopilot.settings.fixed], [[[1, 'ON', 20]], {}]);
+  await p.autopilot.updateFixed(42, p.rooms[0], { power: 'ON', celsius: 22 });
+  await p.autopilot.updateRange(42, p.rooms[0], { min: 19, max: 21 });
+  assert.deepEqual(p.autopilot.settings.fixed, {});
+  await p.autopilot.updateFixed(42, p.rooms[0], { power: 'ON', celsius: 22 });
+  await p.autopilot.clearFixed();
+  assert.deepEqual((await p.file.load()).fixed, {});
+});

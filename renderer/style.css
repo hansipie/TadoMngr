@@ -79,7 +79,8 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: v
    actions and the devices note sit below the tiles' grid, at full width. */
 #rooms, #devices { display: flex; flex-direction: column; gap: 20px; }
 .tiles { display: grid; justify-content: center; grid-auto-rows: 1fr; gap: 20px; }
-#rooms .tiles { grid-template-columns: repeat(auto-fit, min(300px, 100%)); }
+/* 356px: the "keep within" line of the card fits on one line; three tiles still fit in the page. */
+#rooms .tiles { grid-template-columns: repeat(auto-fit, min(356px, 100%)); }
 #devices .tiles { grid-template-columns: repeat(auto-fit, min(320px, 100%)); }
 /* Room card: the front shows the state; a controllable card flips over to its back, which holds the controls.
    Both faces sit in the same grid cell, so the card takes the height of the taller one. */
@@ -100,6 +101,7 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: v
 .room .flip-hint { margin: 0; color: var(--accent-ink); font-size: 12px; font-weight: 600; opacity: 0; transition: opacity .2s; }
 .room.controllable .front:hover .flip-hint, .room.controllable .front:focus-visible .flip-hint { opacity: 1; }
 .room .readonly { margin: 0; color: var(--muted); font-size: 13px; }
+.room .back .badge { align-self: flex-start; margin-bottom: 10px; }
 .room .back .buttons { margin-top: auto; padding-top: 20px; }
 .room .back button.cancel { margin-top: 10px; border-color: transparent; background: transparent; color: var(--muted-2); font-size: 13px; }
 .room .back button.cancel:hover:not(:disabled) { background: var(--hover-neutral); border-color: var(--border-strong); }
@@ -138,8 +140,11 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: v
 .knob.off .knob-number { font-size: 22px; letter-spacing: 1px; color: var(--knob-off); }
 @media (prefers-reduced-motion: reduce) { .knob-fill, .knob-pointer circle { transition: none; } }
 /* Duration slider under the knob: 0 → 12 h, then "sans limite"; the "prochain créneau" marker attracts the thumb. */
-.room .hold { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; }
+/* Always on one line: the tiles are wide enough for it (grid-template-columns above). */
+.room .hold { display: flex; flex-wrap: nowrap; white-space: nowrap; align-items: center; gap: 5px; margin: 6px 0; font-size: 13px; }
+.room .hold label { display: flex; align-items: center; gap: 8px; }
 .room .hold input { flex: none; width: auto; margin: 0; }
+.room .hold input[type="number"] { width: 4.6em; padding: 4px 6px; font-size: 13px; }
 .room .hold[hidden] { display: none; }
 .room .duration { display: grid; gap: 4px; margin: 6px 0 2px; }
 .span-slider { --value: 0; position: relative; padding: 0 9px; touch-action: none; cursor: pointer; border-radius: 10px; outline: none; }
@@ -217,6 +222,8 @@ button.primary:hover:not(:disabled), #login:hover:not(:disabled) { background: v
 @media (prefers-reduced-motion: reduce) { .room .heat[data-level="2"] svg { animation: none; } }
 .room .temperature { font-size: 48px; font-weight: 300; margin: 14px 0 0; letter-spacing: -2px; color: var(--ink, inherit); transition: color .6s; }
 .room .details { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+.room .program-note { color: var(--accent-ink); font-size: 13px; margin: -10px 0 18px; }
+.room .duration .hint { margin: 8px 0 0; font-size: 12px; }
 .room .battery { color: var(--warn-ink); font-size: 13px; margin: -10px 0 18px; }
 .room.live-flash .temperature { color: var(--accent-ink); transition: color .6s; }
 .room label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 10px 0; }
@@ -308,9 +315,7 @@ footer { margin-top: 35px; line-height: 1.8; font-size: 12px; }
 #autopilot input[type="number"] { padding: 4px 8px; }
 #ap-range-rooms { display: grid; gap: 12px; }
 .ap-range-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; border-top: 1px solid var(--divider); padding-top: 9px; }
-.ap-range-row label { display: flex; align-items: center; gap: 6px; }
-.ap-range-row label strong { min-width: 9em; }
-#autopilot .ap-range-row input { width: 5.2em; }
+.ap-range-row strong { min-width: 9em; }
 #autopilot label:has(input:disabled) { color: var(--disabled-ink); }
 #autopilot input[type="number"] { width: 5em; }
 #autopilot .hint { margin: 0; color: var(--muted-2); font-size: 13px; }
@@ -410,23 +415,11 @@ body.wide .statusbar { padding-left: 5%; padding-right: max(184px, 5%); }
 #about p { margin: 6px 0; }
 #about form { margin-top: 16px; }
 
-/* Programme button split: three quarters resume the programme, the last quarter opens the read-only viewer. Two equal
-   columns (padding would otherwise widen Appliquer), then an exact 3:1 split, without padding. */
-.room .buttons:has(.split) { display: grid; grid-template-columns: 1fr 1fr; }
-.room .buttons .split { display: grid; grid-template-columns: 3fr 1fr; min-width: 0; }
-.room .buttons .split > button { padding-left: 0; padding-right: 0; min-width: 0; }
-.room .buttons .split > button { border-radius: 0; }
-.room .buttons .split > button:first-child { border-top-left-radius: 8px; border-bottom-left-radius: 8px; }
-.room .buttons .split > .split-view { display: inline-flex; align-items: center; justify-content: center; padding: 0;
-  border-left: 0; border-top-right-radius: 8px; border-bottom-right-radius: 8px; }
-.split-view .home-icon { width: 18px; height: 18px; }
-
-/* Read-only programme viewer. */
-#schedule { border: 1px solid var(--border); border-radius: 14px; padding: 22px 26px; width: min(560px, 92vw); max-height: 86vh;
-  color: var(--fg); background: var(--surface); }
-#schedule::backdrop { background: var(--backdrop); }
-#schedule h2 { margin: 0 0 2px; font-size: 19px; }
+/* The schedule of a room, drawn day by day. */
 #schedule-meta { margin: 0 0 14px; }
+#schedule-state { flex: 1 1 20rem; margin: 0; padding: 8px 12px; border-radius: 8px; font-size: 14px; background: var(--sched-now-bg); }
+#schedule-state:is([data-state="running"]) { color: var(--sched-today); background: var(--sched-today-bg); }
+#schedule-state:is([data-state="retry"], [data-state="waiting"], [data-state="override"]) { color: var(--warn-ink); }
 #schedule-days { display: grid; gap: 14px; }
 .sched-day { border: 1px solid var(--divider); border-radius: 10px; padding: 10px 12px; }
 .sched-day.today { border-color: var(--sched-today); }
@@ -445,8 +438,24 @@ body.wide .statusbar { padding-left: 5%; padding-right: max(184px, 5%); }
 .sched-swatch.off { background: var(--sched-off-swatch); }
 .sched-time { font-variant-numeric: tabular-nums; color: var(--sched-ink); min-width: 104px; }
 .sched-now { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--sched-today); }
+/* Tado° Manager schedule over the tado° programme. */
+.prog-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12px; color: var(--muted); }
+.prog-key::before { content: ''; display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; }
+.prog-key.own::before { height: 10px; border-radius: 3px; background: var(--sched-today); }
+.prog-key.cloud::before { border-top: 2px dashed var(--sched-ink); }
+.prog-chart { display: block; width: 100%; height: auto; margin-bottom: 6px; }
+.prog-grid { stroke: var(--chart-grid); }
+.prog-axis { font-size: 10px; fill: var(--sched-scale); }
+.prog-cloud { fill: var(--sched-off-a); opacity: .45; }
+.prog-outline { fill: none; stroke: var(--sched-ink); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.prog-bar { fill: var(--seg-tone); fill-opacity: .55; }
+.prog-margin { fill: var(--seg-tone); fill-opacity: .3; }
+.prog-top { stroke: var(--seg-tone); stroke-width: 2.5; }
+.prog-value { font-size: 12px; font-weight: 700; fill: var(--fg); }
+.prog-now { stroke: var(--fg); stroke-width: 1.5; }
+.sched-list li.from-cloud strong { font-weight: 400; color: var(--muted); }
+.sched-source { font-size: 11px; color: var(--muted); }
 #schedule-note { margin: 14px 0 0; }
-#schedule form { margin-top: 14px; text-align: right; }
 
 /* Communications window: one line per exchange, its content unfolds. */
 #traffic { border: 1px solid var(--border); border-radius: 14px; padding: 22px 26px; width: min(960px, 94vw); max-height: 88vh;
@@ -473,12 +482,31 @@ body.wide .statusbar { padding-left: 5%; padding-right: max(184px, 5%); }
 .traffic-row pre { margin: 0; padding: 8px 10px; max-height: 260px; overflow: auto; border-radius: 8px; background: var(--neutral-bg-2); font-size: 12px; }
 #traffic-open { justify-self: start; }
 
-/* Weekly cloud schedule editor. */
-#room-program { width: min(46rem, 92vw); max-height: 85vh; }
-.room-program-slot { margin: .7rem 0; padding: .6rem; }
+/* Schedule window: the editor, the drawing beside it, and the actions always in view. */
+#room-program { width: min(68rem, 94vw); max-height: 90vh; border: 1px solid var(--border); border-radius: 14px; padding: 22px 26px 0;
+  color: var(--fg); background: var(--surface); }
+#room-program::backdrop { background: var(--backdrop); }
+.room-program-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; }
+#room-program h2 { margin: 0; font-size: 19px; }
+#room-program-files { display: flex; gap: 8px; }
+#room-program-files[hidden] { display: none; }
+#room-program-files button { padding: 6px 12px; font-size: 13px; }
+#room-program.read-only { width: min(38rem, 94vw); }
+.room-program-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.room-program-state:not(:has(> :not([hidden]))) { display: none; }
+.room-program-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr)); gap: 18px 26px; align-items: start; }
+.room-program-body > * { min-width: 0; }
+.room-program-foot { position: sticky; bottom: 0; margin: 14px -26px 0; padding: 12px 26px 18px; border-top: 1px solid var(--divider); background: var(--surface); }
+#room-program-error { margin: 0 0 8px; }
+#room-program-error:empty { display: none; }
+#room-program-cloud { margin-right: auto; }
+#room-program-error:not(:empty) { color: var(--warn-ink); font-weight: 600; }
+#room-program-error.info:not(:empty) { color: var(--sched-today); }
+.room-program-slot { margin: 0 0 .7rem; padding: .6rem; border: 1px solid var(--divider); border-radius: 10px; }
 .room-program-days, .room-program-fields, .room-program-actions {
   display: flex; flex-wrap: wrap; gap: .5rem .85rem; align-items: end;
 }
+.room-program-slot.refused { border: 2px solid var(--warn-ink); }
 .room-program-days { margin-bottom: .6rem; }
 .room-program-days label { display: flex; align-items: center; gap: .25rem; }
 .room-program-fields label { display: grid; gap: .2rem; }

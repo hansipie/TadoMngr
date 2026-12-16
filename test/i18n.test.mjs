@@ -83,3 +83,10 @@ test('the main process has the same texts in both languages', async () => {
   assert.ok(keys('fr').length > 50);
   assert.deepEqual(keys('fr'), keys('en'));
 });
+
+test('every text the main process names exists in both languages', async () => {
+  const code = await readFile(new URL('../electron/main.mjs', import.meta.url), 'utf8');
+  const keys = new Set([...code.matchAll(/(?<![\w.])t\(([^()]*)/g)].flatMap(([, args]) => [...args.matchAll(/'([a-zA-Z]+\.[\w.]+)'/g)].map(m => m[1])));
+  assert.ok(keys.has('roomProgram.confirm') && keys.size > 30);
+  for (const language of ['fr', 'en']) assert.deepEqual([...keys].filter(key => translator(language)(key) === key), [], language);
+});
