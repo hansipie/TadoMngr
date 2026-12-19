@@ -155,8 +155,9 @@ export class Autopilot {
   #readings = new Map();
   #windows = new Map();
   #status = { lastRun: null, error: null, actions: 0 };
-  // rangeHistory: where the thresholds applied at each pass are recorded; rangeHoldMs: how long such a record stands.
-  constructor({ local, journal, history, rangeHistory, rangeHoldMs = 5 * 60000, settings, now = () => Date.now(), intervalMs = 60000 }) {
+  // rangeHistory: where the thresholds applied at each pass are recorded; rangeHoldMs: how long such a record stands
+  // (an unchanged range is written every 5 minutes, at the first pass after that: the margin avoids holes in the band).
+  constructor({ local, journal, history, rangeHistory, rangeHoldMs = 7 * 60000, settings, now = () => Date.now(), intervalMs = 60000 }) {
     Object.assign(this, { local, journal, history, rangeHistory, rangeHoldMs, settingsFile: settings, now, intervalMs });
     this.settings = { ...DEFAULTS };
     // Set by the main process while internet is cut: the programmes are applied even if `enabled` is off.

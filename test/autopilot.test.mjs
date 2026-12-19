@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { Autopilot, DEFAULTS, SettingsFile, decide, rangeAround, safetyCelsius, validSettings } from '../src/autopilot.mjs';
+import { RangeHistory } from '../src/range-history.mjs';
 import { Journal } from '../src/journal.mjs';
 import { LocalHistory } from '../src/local-history.mjs';
 import { ProtocolError } from '../src/transport.mjs';
@@ -261,7 +262,7 @@ test('each pass records the ranges applied, and their end', async t => {
   p.advance(MIN);
   await p.autopilot.tick();
   assert.deepEqual(records.map(([home, ranges, , hold]) => [home, ranges, hold]),
-    [[42, { 1: { min: 19, max: 21 } }, 5 * MIN], [42, {}, 5 * MIN]]);
+    [[42, { 1: { min: 19, max: 21 } }, 7 * MIN], [42, {}, 7 * MIN]]);
 });
 
 test('without the safety setpoint option, past the upper threshold a range switches the heat off', async t => {
@@ -469,4 +470,16 @@ test('a fixed temperature goes before the copied programmes, replaces a range an
   await p.autopilot.updateFixed(42, p.rooms[0], { power: 'ON', celsius: 22 });
   await p.autopilot.clearFixed();
   assert.deepEqual((await p.file.load()).fixed, {});
+});
+
+test('a range held for a while is recorded as one band, even when the passes drift', async t => {
+  const p = await pilot([room({ current: 20, program: null })], {});
+  t.after(() => rm(p.dir, { recursive: true, force: true }));
+  const history = new RangeHistory({ directory: path.join(p.dir, 'ranges') });
+  const base = new Date(2026, 11, 4, 12).getTime();
+  for (let i = 0; i <= 12; i++) {
+    await history.record(42, { 1: { min: 19, max: 21 } }, base + i * MIN + (i ? 0 : 40), p.autopilot.rangeHoldMs);
+  }
+  assert.deepEqual((await history.day(42, '2026-12-04', base + 12 * MIN))[1],
+    [{ from: base + 40, to: base + 12 * MIN, min: 19, max: 21 }]);
 });

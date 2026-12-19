@@ -667,6 +667,8 @@ async function dispatch(action, args) {
   if (action === 'languageSet') return setLanguage(args[0]);
   // Values already received from the bridge: no request, allowed while another operation runs.
   if (action === 'live') return liveRooms(args[0]);
+  // The thresholds recorded for a day (Tado° Manager's own record, no tado° request): the charts read them again.
+  if (action === 'historyRanges') return (await rangeDays(args[0], [args[1]]))[0];
   if (action === 'autopilot') {
     pairing();
     if (!autopilot.status().running) await autopilot.load();

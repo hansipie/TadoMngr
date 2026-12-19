@@ -527,12 +527,38 @@ function syncHistoryCalendar() {
   }
 }
 
+/* The thresholds come from Tado° Manager's own record, written by the pilot after the day was loaded (a range set
+   since, or one the page could not see): today's chart reads them again, which costs no tado° request. */
+async function refreshRanges() {
+  if (!activeHome || !historyData || historyDay !== isoDay(new Date())) return;
+  const data = historyData, day = historyDay;
+  let ranges;
+  try { ranges = await call('historyRanges', activeHome.id, day); } catch { return; }
+  if (historyData !== data || !ranges) return;
+  let changed = false;
+  for (const room of historyData) {
+    if (room.error) continue;
+    const recorded = ranges[room.id] ?? [], shown = room.ranges ?? [];
+    // What the live feed added beyond the record stays; the record replaces the rest.
+    const lastTo = recorded.at(-1)?.to ?? 0;
+    const next = [...recorded];
+    for (const band of shown) {
+      if (band.to <= lastTo) continue;
+      const last = next.at(-1), from = Math.max(band.from, lastTo);
+      if (last && last.to === from && last.min === band.min && last.max === band.max) next[next.length - 1] = { ...last, to: band.to };
+      else next.push({ ...band, from });
+    }
+    if (JSON.stringify(next) !== JSON.stringify(shown)) { room.ranges = next; changed = true; }
+  }
+  if (changed) { liveDirty = true; scheduleLiveRedraw(); }
+}
+
 function refreshHistoryDay() {
   syncHistoryCalendar();
   if ($('history').hidden || !activeHome) return;
   if (historyRollover && $('day').value === $('day').max) void run(loadHistory);
   // Without any change from the bridge, the curves still reach "now" every minute.
-  else if (historyData && historyDay === $('day').max) void pullLive();
+  else if (historyData && historyDay === $('day').max) { void pullLive(); void refreshRanges(); }
 }
 
 function shiftDay(delta) {

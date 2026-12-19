@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('tado', Object.freeze({
   homes: () => invoke('homes'),
   snapshot: (homeId, generation) => invoke('snapshot', homeId, generation),
   history: (homeId, generation, date) => invoke('history', homeId, generation, date),
+  historyRanges: (homeId, date) => invoke('historyRanges', homeId, date),
   featureRead: (homeId, generation, resource, params) => invoke('featureRead', homeId, generation, resource, params),
   featureWrite: (homeId, generation, resource, params) => invoke('featureWrite', homeId, generation, resource, params),
   command: (homeId, generation, roomId, command) =>
