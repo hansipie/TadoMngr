@@ -2,6 +2,18 @@
 
 All notable changes to Tado° Manager are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- A notice at the top of the main window when the history cannot be saved or read (disk full, access denied). It goes away once the problem is solved.
+
+### Fixed
+
+- The thresholds of the current day appear on the *History* charts by themselves, within a minute or two, without *Load*. This uses no tado° request. While the pointer is over the charts, they wait for it to leave.
+- The green band of the thresholds no longer shows one-minute holes while a range is held. Holes already recorded stay. When Tado° Manager stops, the band can run up to two minutes longer than before.
+- A history entry that could not be saved is tried again at the next pass, about a minute later, instead of after 5 minutes.
+
 ## [1.4.0] - 2026-12-16
 
 ### Added
@@ -104,6 +116,7 @@ First published release.
 - Takeover of the data from the former MyTado app.
 - Installable packages for Linux, Windows and macOS, with their SHA-256 checksums.
 
+[Unreleased]: https://github.com/hansipie/TadoMngr/compare/v1.4.0...HEAD
 [1.4.0]: https://github.com/hansipie/TadoMngr/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/hansipie/TadoMngr/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/hansipie/TadoMngr/compare/v1.2.0...v1.2.1
