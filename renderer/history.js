@@ -439,6 +439,7 @@ async function loadHistory() {
   say(t('history.reading', { date: new Date(day + 'T12:00:00').toLocaleDateString(locale(), { dateStyle: 'full' }) }));
   historyData = await call('history', activeHome.id, activeHome.generation, day);
   historyDay = day;
+  void checkHistoryProblem();
   void updateCosts();
   renderHistory();
   say(historyData.length ? '' : t('history.noRoom'));
@@ -553,8 +554,31 @@ async function refreshRanges() {
   if (changed) { liveDirty = true; scheduleLiveRedraw(); }
 }
 
+/* Tado° Manager's own record could not be written, or the day shown not read: said above the views, until it works
+   again. Without it, a hole in the curves or missing thresholds would have no explanation. */
+let historyProblem = null;
+async function checkHistoryProblem() {
+  if (!activeHome) return;
+  const day = historyDay ?? isoDay(new Date());
+  let problem;
+  try { problem = await call('historyProblem', day); } catch { return; }
+  historyProblem = activeHome ? { ...problem, day } : null;
+  showHistoryProblem();
+}
+function showHistoryProblem() {
+  const cause = code => (code === 'ENOSPC' || code === 'EDQUOT' ? t('history.problem.full')
+    : ['EACCES', 'EPERM', 'EROFS'].includes(code) ? t('history.problem.denied') : t('history.problem.other', { code }));
+  const { write, read, day } = historyProblem ?? {};
+  const text = [write && t('history.problem.write', { cause: cause(write) }),
+    read && t('history.problem.read', { date: new Date(day + 'T12:00:00').toLocaleDateString(locale()), cause: cause(read) })].filter(Boolean).join(' ');
+  // Written only when it changes: a screen reader would otherwise repeat it every minute.
+  if ($('history-problem').textContent !== text) $('history-problem').textContent = text;
+  $('history-problem').hidden = !text;
+}
+
 function refreshHistoryDay() {
   syncHistoryCalendar();
+  void checkHistoryProblem();
   if ($('history').hidden || !activeHome) return;
   if (historyRollover && $('day').value === $('day').max) void run(loadHistory);
   // Without any change from the bridge, the curves still reach "now" every minute.
@@ -589,7 +613,8 @@ function showView(view) {
 function updateHistoryCost() { void updateCosts(); }
 
 function resetHistory() {
-  historyData = null; historyDay = null;
+  historyData = null; historyDay = null; historyProblem = null;
+  showHistoryProblem();
   $('history-rooms').replaceChildren();
 }
 

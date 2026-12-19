@@ -669,6 +669,12 @@ async function dispatch(action, args) {
   if (action === 'live') return liveRooms(args[0]);
   // The thresholds recorded for a day (Tado° Manager's own record, no tado° request): the charts read them again.
   if (action === 'historyRanges') return (await rangeDays(args[0], [args[1]]))[0];
+  // Whether the history files can be written, and that day's read: error codes only, no request.
+  if (action === 'historyProblem') {
+    pairing();
+    const stores = [localHistory, rangeHistory].map(h => h.health.status(args[0]));
+    return { write: stores.find(s => s.write)?.write ?? null, read: stores.find(s => s.read)?.read ?? null };
+  }
   if (action === 'autopilot') {
     pairing();
     if (!autopilot.status().running) await autopilot.load();

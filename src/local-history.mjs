@@ -2,6 +2,7 @@ import { appendFile, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { ProtocolError } from './transport.mjs';
 import { localDate } from './client.mjs';
+import { HistoryHealth } from './history-health.mjs';
 
 /* Local history: what the bridge reported, one file per home and day. Written by the autopilot in local mode, and from
    the real-time feed in cloud mode (for the dashboard's curves; the cloud "Historique" still reads tado°'s reports).
@@ -16,6 +17,7 @@ const round = v => (Number.isFinite(v) ? Math.round(v * 10) / 10 : null);
 
 export class LocalHistory {
   #last = new Map();
+  health = new HistoryHealth();
   constructor({ directory }) { this.directory = directory; }
 
   #file(homeId, day) { return path.join(this.directory, `${homeId}-${day}.jsonl`); }
@@ -30,8 +32,16 @@ export class LocalHistory {
     const last = this.#last.get(homeId);
     if (last && last.key === key && at - last.at < EVERY) return false;
     this.#last.set(homeId, { key, at });
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await appendFile(this.#file(homeId, localDate(new Date(at))), JSON.stringify({ at, r: sample }) + '\n', { mode: 0o600 });
+    try {
+      await this.health.write(async () => {
+        await mkdir(this.directory, { recursive: true, mode: 0o700 });
+        await appendFile(this.#file(homeId, localDate(new Date(at))), JSON.stringify({ at, r: sample }) + '\n', { mode: 0o600 });
+      });
+    } catch (error) {
+      // Not written: the next pass tries again, rather than in 5 minutes.
+      if (last) this.#last.set(homeId, last); else this.#last.delete(homeId);
+      throw error;
+    }
     return true;
   }
 
@@ -49,8 +59,7 @@ export class LocalHistory {
      A sample stands until the next one, or for 15 minutes at most (no data beyond means a gap). */
   async day(homeId, date, rooms) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new ProtocolError('INVALID_DATE');
-    let text = '';
-    try { text = await readFile(this.#file(homeId, date), 'utf8'); } catch { /* no data that day */ }
+    const text = await this.health.read(date, () => readFile(this.#file(homeId, date), 'utf8'));
     const samples = text.split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } })
       .filter(s => s && Number.isFinite(s.at) && Array.isArray(s.r)).sort((a, b) => a.at - b.at);
     const [y, m, d] = date.split('-').map(Number);

@@ -1942,6 +1942,7 @@ function relabel() {
   if (bridges.length) showBridges();
   if (rooms.length && !openCard()) renderRooms();
   if (historyData) renderHistory();
+  showHistoryProblem();
   renderQuota(); void updateCosts();
   if (programFor) drawProgram();
   if (localShown && !$('local-panel').hidden) renderLocal(localShown);

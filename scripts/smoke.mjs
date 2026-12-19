@@ -62,7 +62,7 @@ try {
   assert.equal(result.loginVisible, true);
   assert.equal(result.nodeAvailable, false);
   assert.deepEqual(result.bridge, ['about', 'autopilot', 'autopilotRange', 'autopilotSet', 'background', 'backgroundSet', 'command', 'connectivity', 'copySchedules', 'deviceStart', 'deviceWait', 'estimate', 'featureRead', 'featureWrite',
-    'history', 'historyRanges', 'homeAction', 'homes', 'identify', 'language', 'languageSet', 'live', 'localDiscover', 'localForget', 'localPair', 'localStart', 'localStatus', 'login', 'logout', 'onEvent', 'quota',
+    'history', 'historyProblem', 'historyRanges', 'homeAction', 'homes', 'identify', 'language', 'languageSet', 'live', 'localDiscover', 'localForget', 'localPair', 'localStart', 'localStatus', 'login', 'logout', 'onEvent', 'quota',
     'reconcile', 'reconcileDone', 'roomProgramExport', 'roomProgramGet', 'roomProgramImport', 'roomProgramSet', 'schedule', 'setReserve', 'snapshot', 'startup', 'status', 'theme', 'themeSet', 'traffic', 'trafficDetail']);
   assert.equal(result.aboutButton, result.languageDefault === 'fr' ? 'À propos' : 'About');
   assert.ok(['en', 'fr'].includes(result.languageDefault));
@@ -170,6 +170,18 @@ try {
   ], kept: [true, 'Keep within ±°C (19 to 21 °C)', 20, 'Kept', false], free: [false, true, true, true],
   turned: 'Keep within ±°C (20.5 to 22.5 °C)', local: [false, 'Manual control'], cloud: [false, false, [], false, false, 'MANUAL', 'Kept until 23:59', 'TIMER'],
   setting: [[20.5, true, '0.8', 'NEXT_TIME_BLOCK'], [23, false, '0.5', 'TIMER']] });
+  // A history that cannot be written or read is said above the views, and the notice goes away with the problem.
+  const notice = await win.webContents.executeJavaScript(`(async () => {
+    const answer = await window.tado.historyProblem('2026-12-04'), el = document.getElementById('history-problem'), seen = [el.hidden];
+    historyProblem = { write: 'ENOSPC', read: null, day: '2026-12-04' };
+    showHistoryProblem();
+    seen.push(el.hidden, el.textContent, getComputedStyle(el).display !== 'none');
+    historyProblem = null;
+    showHistoryProblem();
+    return { answer: answer.value, seen: [...seen, el.hidden] };
+  })()`);
+  assert.deepEqual(notice, { answer: { write: null, read: null },
+    seen: [true, false, 'The history could not be saved (disk full): the curves and thresholds will have a gap.', true, true] });
   assert.equal(JSON.parse((await import('node:fs')).readFileSync((await import('node:path')).join(app.getPath('userData'), 'ui-language.json'), 'utf8')).language, 'en');
   assert.equal(result.about.value.name, 'Tado° Manager');
   assert.equal(result.about.value.credit, 'ansicode');
