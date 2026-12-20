@@ -8,6 +8,10 @@ All notable changes to Tado° Manager are recorded here. The format follows [Kee
 
 - A notice at the top of the main window when the history cannot be saved or read (disk full, access denied). It goes away once the problem is solved.
 
+### Changed
+
+- The *Schedule* button for the whole home puts each room back on its own schedule: the Tado° Manager slot in force if there is one, otherwise the tado° schedule. It used to pause that slot. It also ends the ranges kept with *Keep within ±*, which used to come back later. The confirmation says so.
+
 ### Fixed
 
 - The thresholds of the current day appear on the *History* charts by themselves, within a minute or two, without *Load*. This uses no tado° request. While the pointer is over the charts, they wait for it to leave.

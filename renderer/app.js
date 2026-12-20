@@ -1359,10 +1359,12 @@ function homeAction(kind) {
         room.away = kind === 'away';
       }
     }
-    for (const { id, celsius } of result.rooms ?? []) {
+    for (const { id, celsius, setting } of result.rooms ?? []) {
       const room = rooms.find(r => r.id === id);
       if (!room) continue;
       room.until = kind === 'boost' ? Date.now() + 30 * 60000 : null;
+      // Back on a Tado° Manager slot: what the slot sent.
+      if (setting) { acknowledged(room, 'set', setting.power, setting.celsius); continue; }
       acknowledged(room, kind === 'resume' ? 'resume' : 'set', kind === 'off' ? 'OFF' : 'ON', celsius ?? room.scale?.max);
     }
     for (const room of rooms) {

@@ -530,3 +530,38 @@ test('back to the cloud schedule: the slots are deleted, also those an earlier v
   assert.deepEqual(cloud.pilot.settings.programs, {});
   assert.equal('programsOff' in validSettings({ programsOff: { '42:7': { ...daily(20), generation: 'CLASSIC' } } }), false);
 });
+
+// What tado° does when the whole home is put back on its schedule.
+const released = f => Object.assign(f.room, { manual: false, until: null, target: 16 });
+
+test('the whole home back on its schedules: the slot in force applies again after a manual command', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateProgram(42, f.room, daily(18), 'CLASSIC');
+  await f.cloud.tick();
+  f.cloud.noteManual(42, 7, { set: true });
+  Object.assign(f.room, { manual: true, power: 'ON', target: 23, until: null });
+  await f.cloud.tick({ force: true });
+  assert.equal(f.cloud.status().programStates['42:7'], 'override');
+  released(f);
+  const running = await f.cloud.resumeHome(42, [7, 8]);
+  assert.deepEqual([...running], [[7, { power: 'ON', celsius: 18 }]]);
+  assert.deepEqual([f.writes.length, f.writes.at(-1)[3].temperature], [2, 18]);
+  // A slot that was already running is sent again: tado° has just dropped its command.
+  released(f);
+  await f.cloud.resumeHome(42, [7]);
+  assert.deepEqual([f.writes.length, f.cloud.status().programStates['42:7']], [3, 'running']);
+});
+
+test('the whole home back on its schedules: the ranges end, for this home only', async () => {
+  const f = fixture();
+  f.observe(1000, 1000);
+  await f.cloud.pilot.updateRange(42, f.room, { min: 20, max: 22 }, 'CLASSIC');
+  await f.cloud.tick({ force: true });
+  await f.cloud.pilot.updateRange(43, f.room, { min: 19, max: 21 }, 'CLASSIC');
+  released(f);
+  const sent = f.writes.length;
+  assert.equal((await f.cloud.resumeHome(42, [7])).size, 0);
+  assert.deepEqual(Object.keys(f.cloud.pilot.settings.ranges), ['43:7']);
+  assert.equal(f.writes.length, sent, 'no slot in force: tado° drives the room');
+});

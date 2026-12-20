@@ -134,6 +134,22 @@ export class CloudRanges {
     if (this.#slot(key)) await this.tick({ force: true });
     return this.#programStates()[key] ?? null;
   }
+  /* Every room back on its programme, once tado° has dropped the manual commands of these rooms: their ranges end, and
+     the slots in force apply now, in one pass. Returns what was sent to the rooms whose schedule runs, by room. */
+  async resumeHome(home, ids) {
+    const rooms = ids.filter(id => this.#configuredRooms()[`${home}:${id}`]);
+    for (const id of rooms) {
+      const key = `${home}:${id}`;
+      if (this.pilot.settings.ranges?.[key]) await this.pilot.updateRange(home, { id }, null);
+      await this.#lease(key, null);
+      this.#overrides.delete(key);
+      this.takeOver(key);
+      this.pilot.forget(home, id);
+    }
+    if (rooms.some(id => this.#slot(`${home}:${id}`))) await this.tick({ force: true });
+    const states = this.#programStates();
+    return new Map(rooms.filter(id => states[`${home}:${id}`] === 'running').map(id => [id, this.pilot.sent(home, id)]));
+  }
   // The same with no slot in force: tado° takes the room back.
   async resumeRoom(home, id, generation) {
     const key = `${home}:${id}`;

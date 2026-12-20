@@ -867,10 +867,14 @@ async function dispatch(action, args) {
       // The client revalidates the home and the rooms concerned.
       const applied = await client.homeAction(home, generation, kind);
       if (kind === 'away' || kind === 'home') cloudRanges?.presenceChanged();
-      else {
+      else if (kind === 'resume') {
+        // Each room on its own programme: its Tado° Manager slot in force, if any, otherwise the tado° schedule.
+        const running = await cloudRanges?.resumeHome(home, applied.rooms.map(r => r.id)) ?? new Map();
+        return { applied: true, rooms: applied.rooms.map(r => (running.has(r.id) ? { ...r, setting: running.get(r.id) } : r)) };
+      } else {
         for (const key of Object.keys({ ...cloudRanges?.pilot.settings.ranges, ...cloudRanges?.pilot.settings.programs })) {
           const [configuredHome, room] = key.split(':').map(Number);
-          if (configuredHome === home) cloudRanges.noteManual(home, room, { set: kind !== 'resume' });
+          if (configuredHome === home) cloudRanges.noteManual(home, room, { set: true });
         }
       }
       return { applied: true, ...applied };
