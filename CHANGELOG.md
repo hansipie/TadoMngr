@@ -16,6 +16,7 @@ All notable changes to Tado° Manager are recorded here. The format follows [Kee
 
 - The thresholds of the current day appear on the *History* charts by themselves, within a minute or two, without *Load*. This uses no tado° request. While the pointer is over the charts, they wait for it to leave.
 - The green band of the thresholds no longer shows one-minute holes while a range is held. Holes already recorded stay. When Tado° Manager stops, the band can run up to two minutes longer than before.
+- With the tray icon shown, Tado° Manager now stops when the system asks it to (end of session, shutdown). It used to close its windows and then hang. *Quit* in the tray menu was not affected.
 - A history entry that could not be saved is tried again at the next pass, about a minute later, instead of after 5 minutes.
 
 ## [1.4.0] - 2026-12-16

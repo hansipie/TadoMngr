@@ -1340,4 +1340,5 @@ if (startDashboard) showDashboard();
 void watch().then(() => { if (startHidden && !startDashboard && !tray) showWindow(); });
 });
 app.on('activate', () => { if (!mainWindow) createWindow(); });
-app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !tray) app.quit(); });
+// With the tray, the app stays without a window, unless it is quitting: the quit resumed after before-quit can end here.
+app.on('window-all-closed', () => { if (quitting || (process.platform !== 'darwin' && !tray)) app.quit(); });
