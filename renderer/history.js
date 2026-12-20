@@ -263,8 +263,25 @@ const stateAt = (room, t) => {
   const stripe = intervalAt(room.stripes, t)?.value;
   return offline(room).some(i => i.from <= t && t < i.to) ? 'MEASURING_DEVICE_DISCONNECTED' : stripe;
 };
+/* The exact heating power (room.power: single readings, recorded by Tado° Manager when it reads the rooms) completes the
+   level of tado°'s report. Within an interval, only its own readings count: the power before a change of level says
+   nothing about the level after it. */
+const powerIn = (room, interval) => (room.power ?? []).filter(p => interval.from <= p[0] && p[0] < interval.to);
+function heatAt(room, at) {
+  const heat = intervalAt(room.heat, at);
+  const percent = pointAt(heat ? powerIn(room, heat) : room.power ?? [], at);
+  const value = Number.isFinite(percent) ? t('history.power', { value: fmt(percent, 0) }) : null;
+  if (!heat) return value ?? '—';
+  return value ? t('history.levelPower', { level: heatName(heat.value), power: value }) : heatName(heat.value);
+}
+function heatBlockLevel(room, interval) {
+  const values = powerIn(room, interval).map(p => p[1]), level = heatName(interval.value);
+  if (!values.length) return level;
+  const min = fmt(Math.min(...values), 0), max = fmt(Math.max(...values), 0);
+  return t('history.levelPower', { level, power: min === max ? t('history.power', { value: min }) : t('history.powerRange', { min, max }) });
+}
 const heatBlocks = room => room.heat.filter(i => i.value > 0).map(i => ({ ...i, fill: COLORS.heat,
-  opacity: HEAT_OPACITY[i.value], title: t('history.heatBlock', { level: heatName(i.value) }) }));
+  opacity: HEAT_OPACITY[i.value], title: t('history.heatBlock', { level: heatBlockLevel(room, i) }) }));
 const stateBlocks = room => room.stripes.filter(i => STATE[i.value]).map(i => ({ ...i, fill: STATE[i.value].color,
   title: stateName(i.value), text: t('history.stateLabel.' + i.value), dark: i.value === 'AWAY' }));
 const weatherText = w => [Number.isFinite(w?.value.celsius) ? fmt(w.value.celsius) + ' °C' : null,
@@ -340,12 +357,12 @@ function table(room, x0, x1) {
   grid.append(head);
   for (let at = x0; at < x1; at += 3600000) {
     const tr = node('tr'), temp = pointAt(room.temperature, at), hum = pointAt(room.humidity, at);
-    const target = intervalAt(room.target, at), heat = intervalAt(room.heat, at);
+    const target = intervalAt(room.target, at);
     const band = intervalAt(ranges, at);
     tr.append(node('td', clock(at)), node('td', Number.isFinite(temp) ? fmt(temp) + ' °C' : '—'),
       ...(ranges.length ? [node('td', band ? `${fmt(band.min)}–${fmt(band.max)} °C` : '—')] : []),
       node('td', !target ? '—' : target.value === null ? 'OFF' : fmt(target.value) + ' °C'),
-      node('td', Number.isFinite(hum) ? fmt(hum, 0) + ' %' : '—'), node('td', heat ? heatName(heat.value) : '—'),
+      node('td', Number.isFinite(hum) ? fmt(hum, 0) + ' %' : '—'), node('td', heatAt(room, at)),
       node('td', stateName(stateAt(room, at)) ?? '—'), node('td', weatherText(intervalAt(room.weather.condition, at))));
     grid.append(tr);
   }
@@ -403,13 +420,13 @@ function drawHistory() {
     hoverCharts.push(at => {
       if (at === null) { readout.textContent = t('history.hover'); return; }
       const temp = pointAt(room.temperature, at), hum = pointAt(room.humidity, at);
-      const target = intervalAt(room.target, at), heat = intervalAt(room.heat, at), band = intervalAt(room.ranges ?? [], at);
+      const target = intervalAt(room.target, at), band = intervalAt(room.ranges ?? [], at);
       readout.textContent = [clock(at),
         t('history.measured', { value: Number.isFinite(temp) ? fmt(temp) + ' °C' : '—' }),
         band ? rangeText(band) : null,
         t('history.target', { value: !target ? '—' : target.value === null ? 'OFF' : fmt(target.value) + ' °C' }),
         t('history.humidity', { value: Number.isFinite(hum) ? fmt(hum, 0) + ' %' : '—' }),
-        t('history.heat', { value: heat ? heatName(heat.value) : '—' }),
+        t('history.heat', { value: heatAt(room, at) }),
         stateName(stateAt(room, at))].filter(Boolean).join(' · ');
     });
     const gaps = offline(room);
@@ -529,16 +546,21 @@ function syncHistoryCalendar() {
 }
 
 /* The thresholds come from Tado° Manager's own record, written by the pilot after the day was loaded (a range set
-   since, or one the page could not see): today's chart reads them again, which costs no tado° request. */
-async function refreshRanges() {
+   since, or one the page could not see): today's chart reads them again, which costs no tado° request. So does the
+   heating power, recorded at each cloud reading. One that cannot be read leaves the other. */
+async function refreshRecords() {
   if (!activeHome || !historyData || historyDay !== isoDay(new Date())) return;
   const data = historyData, day = historyDay;
-  let ranges;
-  try { ranges = await call('historyRanges', activeHome.id, day); } catch { return; }
-  if (historyData !== data || !ranges) return;
+  const read = method => call(method, activeHome.id, day).catch(() => null);
+  const [ranges, power] = await Promise.all([read('historyRanges'), read('historyPower')]);
+  if (historyData !== data) return;
   let changed = false;
   for (const room of historyData) {
     if (room.error) continue;
+    if (power && JSON.stringify(power[room.id] ?? []) !== JSON.stringify(room.power ?? [])) {
+      room.power = power[room.id] ?? []; changed = true;
+    }
+    if (!ranges) continue;
     const recorded = ranges[room.id] ?? [], shown = room.ranges ?? [];
     // What the live feed added beyond the record stays; the record replaces the rest.
     const lastTo = recorded.at(-1)?.to ?? 0;
@@ -582,7 +604,7 @@ function refreshHistoryDay() {
   if ($('history').hidden || !activeHome) return;
   if (historyRollover && $('day').value === $('day').max) void run(loadHistory);
   // Without any change from the bridge, the curves still reach "now" every minute.
-  else if (historyData && historyDay === $('day').max) { void pullLive(); void refreshRanges(); }
+  else if (historyData && historyDay === $('day').max) { void pullLive(); void refreshRecords(); }
 }
 
 function shiftDay(delta) {

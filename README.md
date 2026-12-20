@@ -258,6 +258,7 @@ The XAPK and the full proprietary bundle are not redistributed in this repositor
 - `src/connectivity.mjs`: internet monitoring (TLS probe without quota) and local period to reconcile.
 - `src/local-history.mjs`: local history, read back in the format of a tado° daily report.
 - `src/range-history.mjs`: thresholds applied by Tado° Manager, recorded for the charts.
+- `src/power-history.mjs`: exact heating power (%), recorded at each cloud reading of the rooms, without any extra request.
 - `src/history-health.mjs`: failures to save or read these histories, for the notice in the window.
 - `src/live.mjs`: real time over HomeKit (bridge events, periodic reads as a fallback), in both modes.
 - `src/theme.mjs`: interface theme (system, light, dark), kept in `ui-settings.json`.

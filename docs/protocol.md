@@ -167,7 +167,7 @@ Source: `classic`, `api-base` and `celsius` excerpts.
 | PUT | `/homes/{homeId}/zones/{zoneId}/overlay` | Manual command |
 | DELETE | `/homes/{homeId}/zones/{zoneId}/overlay` | Back to schedule |
 
-Tado° Manager reads the sensors `sensorDataPoints.insideTemperature.celsius`, `humidity.percentage`, the setpoint `setting.temperature.celsius`, `setting.power`, `overlay` and `link.state`. Heating capabilities are read from `temperatures.celsius.{min,max,step}`. These responses are partly inferred from property accesses in the bundle and from the transformations; they do not make up an exhaustive server schema.
+Tado° Manager reads the sensors `sensorDataPoints.insideTemperature.celsius`, `humidity.percentage`, the setpoint `setting.temperature.celsius`, `setting.power`, `overlay` and `link.state`. The heating power comes from `activityDataPoints.heatingPower.percentage`: only this live state gives it, the day report keeps a level (`callForHeat`: `NONE`, `LOW`, `MEDIUM`, `HIGH`), so Tado° Manager records it at each reading. Heating capabilities are read from `temperatures.celsius.{min,max,step}`. These responses are partly inferred from property accesses in the bundle and from the transformations; they do not make up an exhaustive server schema.
 
 ### Heating setpoint for one hour
 

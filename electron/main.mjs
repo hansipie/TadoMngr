@@ -24,6 +24,7 @@ import { Traffic } from '../src/traffic.mjs';
 import { CommLog } from '../src/comm-log.mjs';
 import { LocalHistory } from '../src/local-history.mjs';
 import { RangeHistory } from '../src/range-history.mjs';
+import { PowerHistory } from '../src/power-history.mjs';
 import { LiveFeed } from '../src/live.mjs';
 import { localDate, reportDate } from '../src/client.mjs';
 import { Autostart, HIDDEN_FLAG, trayBitmap } from '../src/background.mjs';
@@ -46,7 +47,7 @@ const auth = new Auth(transport);
 const client = new TadoClient(auth, transport);
 let mainWindow, loginWindow, loginActive = false, busy = false;
 // 'cloud' after a tado° login, 'local' when driving the bridge over HomeKit, null when signed out.
-let store = null, local = null, journal = null, autopilot = null, localHistory = null, rangeHistory = null, live = null;
+let store = null, local = null, journal = null, autopilot = null, localHistory = null, rangeHistory = null, powerHistory = null, live = null;
 let cloudRanges = null, cloudJournal = null;
 // Internet watch and current local period (for reconciliation).
 let monitor = null, period = null, switching = false;
@@ -133,6 +134,7 @@ function pairing() {
   journal ??= new Journal({ file: path.join(data, 'local-journal.jsonl') });
   localHistory ??= new LocalHistory({ directory: path.join(data, 'local-history') });
   rangeHistory ??= new RangeHistory({ directory: path.join(data, 'range-history') });
+  powerHistory ??= new PowerHistory({ directory: path.join(data, 'power-history') });
   autopilot ??= new Autopilot({ local, journal, history: localHistory, rangeHistory,
     settings: new SettingsFile({ file: path.join(data, 'local-autopilot.json') }) });
   cloudJournal ??= new Journal({ file: path.join(data, 'cloud-range-journal.jsonl') });
@@ -242,6 +244,15 @@ function recordLive() {
   const today = localDate(new Date());
   if (prunedOn !== today) { prunedOn = today; void localHistory.prune().catch(() => {}); }
 }
+/* The exact heating power, kept from every cloud reading of the rooms (a refresh, or a pass of the ranges and schedules):
+   tado°'s day reports only give a level. No request is made for it. */
+let powerPrunedOn = null;
+client.onRooms = (homeId, rooms) => {
+  pairing();
+  void powerHistory.record(homeId, rooms).catch(() => {});
+  const today = localDate(new Date());
+  if (powerPrunedOn !== today) { powerPrunedOn = today; void powerHistory.prune().catch(() => {}); }
+};
 // Only the days the dashboard's window can show are kept.
 const shownDays = (now = Date.now()) => [...new Set([localDate(new Date(now - CURVE_HOURS * 3600000)), localDate(new Date(now))])];
 function keepReport(homeId, generation, date, rooms, at = Date.now()) {
@@ -283,15 +294,18 @@ async function fetchReports(homeId, generation, dates) {
   } finally { busy = false; quota.end(); }
   if (read) dashboardChanged();
 }
-/* The thresholds recorded for a day, added to each room of a day's history (tado°'s report or the local one) as
-   `ranges`. Kept out of the cached reports: they come from Tado° Manager's own record. */
+/* The thresholds and the heating power recorded for a day, added to each room of a day's history (tado°'s report or the
+   local one) as `ranges` and `power`. Kept out of the cached reports: they come from Tado° Manager's own record. */
 async function rangeDays(homeId, days) {
   try { pairing(); return await Promise.all(days.map(day => rangeHistory.day(homeId, day))); } catch { return days.map(() => ({})); }
 }
-async function withRanges(homeId, date, rooms) {
+async function powerDay(homeId, day) {
+  try { pairing(); return await powerHistory.day(homeId, day); } catch { return {}; }
+}
+async function withRecords(homeId, date, rooms) {
   if (!Array.isArray(rooms)) return rooms;
-  const [ranges] = await rangeDays(homeId, [date]);
-  return rooms.map(room => ({ ...room, ranges: ranges[room.id] ?? [] }));
+  const [[ranges], power] = await Promise.all([rangeDays(homeId, [date]), powerDay(homeId, date)]);
+  return rooms.map(room => ({ ...room, ranges: ranges[room.id] ?? [], power: power[room.id] ?? [] }));
 }
 // The files are read again at most once a minute, or when the reading or a report changes.
 async function dashboardCurves() {
@@ -669,10 +683,12 @@ async function dispatch(action, args) {
   if (action === 'live') return liveRooms(args[0]);
   // The thresholds recorded for a day (Tado° Manager's own record, no tado° request): the charts read them again.
   if (action === 'historyRanges') return (await rangeDays(args[0], [args[1]]))[0];
+  // The same for the heating power.
+  if (action === 'historyPower') return powerDay(args[0], args[1]);
   // Whether the history files can be written, and that day's read: error codes only, no request.
   if (action === 'historyProblem') {
     pairing();
-    const stores = [localHistory, rangeHistory].map(h => h.health.status(args[0]));
+    const stores = [localHistory, rangeHistory, powerHistory].map(h => h.health.status(args[0]));
     return { write: stores.find(s => s.write)?.write ?? null, read: stores.find(s => s.read)?.read ?? null };
   }
   if (action === 'autopilot') {
@@ -1301,7 +1317,7 @@ ipcMain.handle('tadomngr', async (event, action, ...args) => {
     if (action === 'snapshot') keepReading(args[0], args[1], value);
     if (action === 'history') {
       keepReport(args[0], args[1], args[2], value);
-      value = await withRanges(args[0], args[2], value);
+      value = await withRecords(args[0], args[2], value);
     }
     if (action === 'command' || action === 'homeAction') settled(action, args, value);
     // The quota figure may have moved with any call.

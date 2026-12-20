@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { LocalHistory } from '../src/local-history.mjs';
+import { PowerHistory } from '../src/power-history.mjs';
 import { RangeHistory } from '../src/range-history.mjs';
 
 const DAY = '2026-12-04', at = new Date(2026, 11, 4, 8).getTime();
@@ -13,6 +14,9 @@ const stores = {
     count: async h => (await h.day(42, DAY, [room]))[0].temperature.length },
   ranges: { make: directory => new RangeHistory({ directory }), record: (h, when) => h.record(42, { 1: { min: 19, max: 21 } }, when),
     count: async h => ((await h.day(42, DAY, at + 3600000))[1] ?? []).length },
+  power: { make: directory => new PowerHistory({ directory }),
+    record: (h, when) => h.record(42, [{ id: 1, type: 'HEATING', online: true, heatingPower: 42 }], when),
+    count: async h => ((await h.day(42, DAY))[1] ?? []).length },
 };
 
 for (const [name, { make, record, count }] of Object.entries(stores)) {

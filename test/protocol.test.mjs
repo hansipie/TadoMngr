@@ -214,17 +214,33 @@ test('X snapshot uses hops rooms, not classic zones, with observed fixed scale',
   assert.deepEqual(f.rooms[0].scale, { min: 5, max: 30, step: 0.1 });
 });
 
+test('each snapshot announces its rooms once', async () => {
+  for (const generation of ['CLASSIC', 'LINE_X']) {
+    const f = await ready(generation), heard = [];
+    f.client.onRooms = (home, rooms) => heard.push([home, rooms]);
+    f.respond(generation === 'LINE_X' ? contract.lineX.roomsResponse : contract.classic.zonesResponse);
+    if (generation === 'CLASSIC') f.respond(contract.classic.statesResponse);
+    const rooms = await f.client.snapshot(42, generation);
+    assert.deepEqual(heard, [[42, rooms]]);
+  }
+});
+
 test('cloud range reads reuse classic room metadata and a stopped command sends nothing', async () => {
   const f = await ready('CLASSIC');
   const before = f.requests.length;
+  const heard = [];
+  f.client.onRooms = (home, rooms) => { heard.push([home, rooms[0].heatingPower]); throw new Error('listener'); };
   const expiry = '2026-12-09T15:00:00Z';
   f.respond({ zoneStates: { 7: { tadoMode: 'AWAY', link: { state: 'ONLINE' },
     sensorDataPoints: { insideTemperature: { celsius: 21 } }, setting: { power: 'OFF' },
+    activityDataPoints: { heatingPower: { percentage: 37 } },
     overlay: { termination: { projectedExpiry: expiry } } } } });
   assert.deepEqual(f.client.cost('rangeSnapshot', [42, 'CLASSIC']), { requests: 1, atLeast: false });
   const [room] = await f.client.rangeSnapshot(42, 'CLASSIC');
   assert.equal(room.current, 21);
   assert.equal(room.power, 'OFF');
+  assert.equal(room.heatingPower, 37, 'not the one of the previous reading');
+  assert.deepEqual(heard, [[42, 37]], 'announced once; a failing listener does not fail the reading');
   assert.equal(room.until, Date.parse(expiry));
   assert.equal(room.away, true);
   assert.equal(room.controllable, true);

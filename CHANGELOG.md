@@ -2,6 +2,13 @@
 
 All notable changes to Tado° Manager are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The *History* view gives the exact heating power next to the level, for example *medium (42 %)*: under the pointer, on the heating blocks and in the hourly table. tado° keeps no history of it, so Tado° Manager records it each time it reads the rooms from the cloud, without any extra request. Days before this version have no percentage, nor do times without a reading or in local mode.
+- These readings are kept for 400 days on this computer, in the `power-history` folder of the application's data. The notice about a history that cannot be saved or read covers them too.
+
 ## [1.5.0] - 2026-12-20
 
 ### Added

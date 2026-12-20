@@ -162,6 +162,8 @@ export class TadoClient {
   #homeNames = new Map();
   #timeZones = new Map();
   #zoneMaps = new Map();
+  // Called with (homeId, rooms) after each reading of the rooms' live state, to record what tado° keeps no history of.
+  onRooms = null;
   constructor(auth, transport) {
     this.auth = auth; this.transport = transport;
     this.community = new CommunityClient({
@@ -327,6 +329,7 @@ export class TadoClient {
       room.controllable = room.online && room.controls.supported;
     }
     this.#rooms.set(`${homeId}:${generation}`, rooms);
+    this.#announce(homeId, rooms);
     return rooms;
   }
 
@@ -345,12 +348,16 @@ export class TadoClient {
       return { ...room, online, controllable: online && room.controls.supported,
         current: reading(state?.sensorDataPoints?.insideTemperature),
         target: reading(state?.setting?.temperature), power: state?.setting?.power,
+        heatingPower: percent(state?.activityDataPoints?.heatingPower?.percentage),
         nextBlockAt: instant(state?.nextTimeBlock?.start ?? state?.nextScheduleChange?.start),
         away: awayOf(state), manual: !!state?.overlay, until: instant(state?.overlay?.termination?.projectedExpiry ?? state?.overlay?.termination?.expiry) };
     });
     this.#rooms.set(key, rooms);
+    this.#announce(homeId, rooms);
     return rooms;
   }
+  // A failure of the listener never fails the reading.
+  #announce(homeId, rooms) { try { this.onRooms?.(homeId, rooms); } catch { /* the reading itself is good */ } }
 
   // Presence of a home whose rooms do not report it (tado° X): one request. null when tado° does not give it.
   async away(homeId) {
