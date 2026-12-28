@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { Auth, DEVICE, OAUTH } from '../src/auth.mjs';
+import { Auth, OAUTH } from '../src/auth.mjs';
 import { TadoClient } from '../src/client.mjs';
 import { ProtocolError, Transport } from '../src/transport.mjs';
 import { Quota } from '../src/quota.mjs';
@@ -25,6 +25,7 @@ import { CommLog } from '../src/comm-log.mjs';
 import { LocalHistory } from '../src/local-history.mjs';
 import { RangeHistory } from '../src/range-history.mjs';
 import { PowerHistory } from '../src/power-history.mjs';
+import { PlaceFile, WeatherHistory } from '../src/weather.mjs';
 import { LiveFeed } from '../src/live.mjs';
 import { localDate, reportDate } from '../src/client.mjs';
 import { Autostart, HIDDEN_FLAG, trayBitmap } from '../src/background.mjs';
@@ -253,6 +254,36 @@ client.onRooms = (homeId, rooms) => {
   const today = localDate(new Date());
   if (powerPrunedOn !== today) { powerPrunedOn = today; void powerHistory.prune().catch(() => {}); }
 };
+/* Outdoor weather (Open-Meteo), at the position tado° gives with each home's details. Read when the history is shown, and about every hour
+   while Tado° Manager runs, so that the record on disk has no gap. No position, no request; never any tado° quota. */
+let places = null, weatherHistory = null, weatherPrunedOn = null;
+function weatherStores() {
+  const data = app.getPath('userData');
+  places ??= new PlaceFile({ file: path.join(data, 'weather-places.json') });
+  weatherHistory ??= new WeatherHistory({ directory: path.join(data, 'weather-history'), transport });
+  return { places, weatherHistory };
+}
+async function weatherDay(homeId, date) {
+  const { places, weatherHistory } = weatherStores();
+  const place = await places.get(homeId);
+  return place ? { place, ...await weatherHistory.day(homeId, place, date) } : { place: null, error: null, condition: [], sunny: [] };
+}
+// The homes were just read from tado°: their positions are kept for the times without it.
+async function keepPlaces(homes) {
+  for (const { id } of homes) {
+    const place = client.place(id);
+    if (place) await weatherStores().places.set(id, place).catch(() => {});
+  }
+}
+async function recordWeather() {
+  if (!failover.mode) return;
+  const now = new Date(), today = localDate(now);
+  const yesterday = localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+  for (const id of Object.keys(await weatherStores().places.all())) {
+    for (const date of [yesterday, today]) await weatherDay(Number(id), date).catch(() => {});
+  }
+  if (weatherPrunedOn !== today) { weatherPrunedOn = today; await weatherHistory.prune().catch(() => {}); }
+}
 // Only the days the dashboard's window can show are kept.
 const shownDays = (now = Date.now()) => [...new Set([localDate(new Date(now - CURVE_HOURS * 3600000)), localDate(new Date(now))])];
 function keepReport(homeId, generation, date, rooms, at = Date.now()) {
@@ -520,12 +551,9 @@ async function deviceStart() {
     };
     win.webContents.on('will-redirect', guard);
     win.webContents.on('will-navigate', guard);
-    // Re-derived from the fixed tado° verification page, never taken from the server response.
-    const page = new URL(DEVICE.verification);
-    page.searchParams.set('user_code', info.userCode);
-    win.loadURL(page.href).catch(() => {});
+    win.loadURL(info.verificationUriComplete).catch(() => {});
     deviceLogin = { cleanup };
-    return { userCode: info.userCode, verificationUri: info.verificationUri, expiresIn: info.expiresIn };
+    return { userCode: info.userCode, verificationUriComplete: info.verificationUriComplete, expiresIn: info.expiresIn };
   } catch (error) {
     loginActive = false;
     auth.logout();
@@ -688,9 +716,11 @@ async function dispatch(action, args) {
   // Whether the history files can be written, and that day's read: error codes only, no request.
   if (action === 'historyProblem') {
     pairing();
-    const stores = [localHistory, rangeHistory, powerHistory].map(h => h.health.status(args[0]));
+    const stores = [localHistory, rangeHistory, powerHistory, weatherStores().weatherHistory].map(h => h.health.status(args[0]));
     return { write: stores.find(s => s.write)?.write ?? null, read: stores.find(s => s.read)?.read ?? null };
   }
+  // Outdoor weather: Open-Meteo or the disk, never tado°; allowed while another operation runs.
+  if (action === 'weather') return weatherDay(args[0], args[1]);
   if (action === 'autopilot') {
     pairing();
     if (!autopilot.status().running) await autopilot.load();
@@ -787,7 +817,7 @@ async function dispatch(action, args) {
   quota.begin(KIND[action]);
   try {
     if (Object.hasOwn(KIND, action) && !['command', 'homeAction', 'identify'].includes(action)) await budget(action, args);
-    if (action === 'homes') return await client.homes();
+    if (action === 'homes') { const homes = await client.homes(); await keepPlaces(homes); return homes; }
     if (action === 'copy') {
       // Copy of the programmes for the local mode; the room map is refreshed first so the copy has a home.
       const [homeId] = args;
@@ -1350,6 +1380,7 @@ ipcMain.handle('tadomngr-dashboard', async (event, action) => {
 });
 createWindow();
 setInterval(() => { void pollCloudRanges(); }, 60000).unref?.();
+setInterval(() => { void recordWeather(); }, 30 * 60000).unref?.();
 if (startDashboard) showDashboard();
 // The watch and the tray do not wait for the page. Started hidden without a paired bridge: nothing to do
 // in the background, so the window is shown (unless the dashboard was asked for: it is the window then).

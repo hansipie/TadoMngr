@@ -119,6 +119,15 @@ const WEATHER = new Set(['CLOUDY', 'CLOUDY_MOSTLY', 'CLOUDY_PARTLY', 'DRIZZLE', 
   'RAIN', 'SCATTERED_RAIN', 'SCATTERED_RAIN_SNOW', 'SCATTERED_SNOW', 'SNOW', 'SUN', 'THUNDERSTORM']);
 const bool = v => (typeof v === 'boolean' ? v : undefined);
 
+/* Where a home is, from its own details: the town and the position, rounded to a hundredth of a degree (about 1 km), which
+   is enough for the weather. null when tado° does not give it. The street is never kept. */
+export function placeOf(home) {
+  const { latitude, longitude } = home?.geolocation ?? {};
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+  const round = v => Math.round(v * 100) / 100;
+  return { name: typeof home.address?.city === 'string' ? home.address.city.trim().slice(0, 100) : '', latitude: round(latitude), longitude: round(longitude) };
+}
+
 // Normalizes a v2 dayReport into plain numbers; unknown or malformed entries are dropped.
 export function parseDayReport(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ProtocolError('INVALID_RESPONSE');
@@ -162,6 +171,7 @@ export class TadoClient {
   #homeNames = new Map();
   #timeZones = new Map();
   #zoneMaps = new Map();
+  #places = new Map();
   // Called with (homeId, rooms) after each reading of the rooms' live state, to record what tado° keeps no history of.
   onRooms = null;
   constructor(auth, transport) {
@@ -174,7 +184,7 @@ export class TadoClient {
   }
   clear() {
     this.#rooms.clear(); this.#reports.clear(); this.#generations.clear(); this.#capabilities.clear(); this.#schedules.clear();
-    this.#homeNames.clear(); this.#zoneMaps.clear(); this.#timeZones.clear();
+    this.#homeNames.clear(); this.#zoneMaps.clear(); this.#timeZones.clear(); this.#places.clear();
     this.community.clear();
   }
 
@@ -252,10 +262,14 @@ export class TadoClient {
       if (typeof home.dateTimeZone === 'string' && /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/.test(home.dateTimeZone)) {
         this.#timeZones.set(homeId, home.dateTimeZone);
       }
+      this.#places.set(homeId, placeOf(home));
       homes.push({ id: homeId, name, generation });
     }
     return homes;
   }
+
+  // Where the home is, from the last homes(): no request.
+  place(homeId) { return this.#places.get(homeId) ?? null; }
 
   async snapshot(homeId, generation, stillNeeded) {
     if (!['CLASSIC', 'LINE_X'].includes(generation)) throw new ProtocolError('INVALID_GENERATION');

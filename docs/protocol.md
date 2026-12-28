@@ -68,7 +68,7 @@ Flow in Tado° Manager:
 
 1. The main process requests a code. The response is validated: non-empty `device_code`, short alphanumeric `user_code`, positive `expires_in` (capped at 30 min), and `verification_uri_complete`, which must be exactly the `login.tado.com/oauth2/device` page with the same `user_code`. Otherwise: `INVALID_DEVICE_RESPONSE`.
 2. The `device_code` stays in memory in the main process; the interface only receives the short code, the verification page and the duration.
-3. An isolated window (throwaway partition, HTTPS only) opens on the verification page, **rebuilt from the fixed address** rather than taken from the response. The user can also confirm from another browser; closing the window therefore does not cancel.
+3. The app builds the full link from the fixed tado° address and the validated `user_code`. It opens this link in an isolated window (throwaway partition, HTTPS only) and displays it for copying into another browser. Closing the window leaves polling active.
 4. Polling every `interval` seconds (5 by default, bounded between 5 and 60). `authorization_pending`: keep going; `slow_down` or HTTP 429: +5 s; `access_denied`: `LOGIN_DENIED`; `expired_token` or time elapsed: `LOGIN_TIMEOUT`. Signing out (the “Cancel sign-in” button) stops polling without any further request.
 
 Encoding choice: the start follows the tado° documentation (parameters in the POST URL). Exchanges with the token endpoint are sent as `application/x-www-form-urlencoded`, as the official app does for that same endpoint, so that a refresh token is never placed in a URL. **Not validated on a real account.**

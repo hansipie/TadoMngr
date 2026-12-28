@@ -1477,12 +1477,16 @@ async function deviceLogin() {
   say(t('login.askingCode'));
   const info = await call('deviceStart');
   $('device-code').textContent = info.userCode;
-  $('device-url').textContent = info.verificationUri.replace(/^https:\/\//, '');
+  $('device-url').textContent = info.verificationUriComplete;
   deviceExpiry = Math.round(info.expiresIn / 60); showDeviceExpiry();
   $('device-panel').hidden = false; $('login-method').hidden = true;
   say(t('login.waiting'));
   try { return await call('deviceWait', $('remember').checked); }
-  finally { $('device-panel').hidden = true; $('login-method').hidden = false; }
+  finally {
+    $('device-panel').hidden = true;
+    $('device-url').textContent = '';
+    $('login-method').hidden = false;
+  }
 }
 // The session shown in the status bar (null: signed out).
 let sessionShown = null;

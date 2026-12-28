@@ -270,6 +270,7 @@ footer { margin-top: 35px; line-height: 1.8; font-size: 12px; }
 .plot .inline { font-size: 10.5px; fill: #ffffff; font-weight: 600; pointer-events: none; }
 .plot .inline.dark { fill: #233739; }
 .history-room.weather { background: var(--surface-2); }
+.weather-source { margin: 8px 0 0 46px; font-size: 12px; color: var(--muted-2); }
 .weather-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 0 46px; font-size: 12px; color: var(--muted-2); }
 .weather-key span { display: inline-flex; align-items: center; gap: 6px; }
 #history-day-note:empty { display: none; }
@@ -281,6 +282,7 @@ footer { margin-top: 35px; line-height: 1.8; font-size: 12px; }
 .badge.warn { background: var(--warn-bg); color: var(--warn-ink); }
 #device-panel { background: var(--surface); border: 1px solid var(--border-strong); border-radius: 14px; padding: 16px 20px; margin: 18px 0; }
 #device-panel .hint { color: var(--muted-2); font-size: 13px; }
+#device-url { display: block; margin: 8px 0; overflow-wrap: anywhere; user-select: all; }
 #local-panel { background: var(--surface); border: 1px solid var(--border-strong); border-radius: 14px; padding: 16px 20px; margin: 18px 0; display: grid; gap: 12px; justify-items: start; }
 #local-panel > div { display: grid; gap: 12px; justify-items: start; }
 #local-panel label { display: grid; gap: 4px; }

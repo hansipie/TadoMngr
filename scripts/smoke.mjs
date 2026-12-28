@@ -63,7 +63,8 @@ try {
   assert.equal(result.nodeAvailable, false);
   assert.deepEqual(result.bridge, ['about', 'autopilot', 'autopilotRange', 'autopilotSet', 'background', 'backgroundSet', 'command', 'connectivity', 'copySchedules', 'deviceStart', 'deviceWait', 'estimate', 'featureRead', 'featureWrite',
     'history', 'historyPower', 'historyProblem', 'historyRanges', 'homeAction', 'homes', 'identify', 'language', 'languageSet', 'live', 'localDiscover', 'localForget', 'localPair', 'localStart', 'localStatus', 'login', 'logout', 'onEvent', 'quota',
-    'reconcile', 'reconcileDone', 'roomProgramExport', 'roomProgramGet', 'roomProgramImport', 'roomProgramSet', 'schedule', 'setReserve', 'snapshot', 'startup', 'status', 'theme', 'themeSet', 'traffic', 'trafficDetail']);
+    'reconcile', 'reconcileDone', 'roomProgramExport', 'roomProgramGet', 'roomProgramImport', 'roomProgramSet', 'schedule', 'setReserve', 'snapshot', 'startup', 'status', 'theme', 'themeSet', 'traffic', 'trafficDetail',
+    'weather']);
   assert.equal(result.aboutButton, result.languageDefault === 'fr' ? 'À propos' : 'About');
   assert.ok(['en', 'fr'].includes(result.languageDefault));
   assert.equal(result.languageInvalid.ok, false);

@@ -1,4 +1,4 @@
-/* Whether a history store (local-history, range-history, power-history) can write and read its files. A failure never stops the pilot:
+/* Whether a history store (local-history, range-history, power-history, weather-history) can write and read its files. A failure never stops the pilot:
    it is kept here for the page to say it, until the same operation succeeds again. Codes only (ENOSPC, EACCES…). */
 
 const codeOf = error => (/^[A-Z][A-Z0-9_]{1,39}$/.test(error?.code ?? '') ? error.code : 'INTERNAL_ERROR');

@@ -2,12 +2,19 @@
 
 All notable changes to Tado° Manager are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-28
 
 ### Added
 
 - The *History* view gives the exact heating power next to the level, for example *medium (42 %)*: under the pointer, on the heating blocks and in the hourly table. tado° keeps no history of it, so Tado° Manager records it each time it reads the rooms from the cloud, without any extra request. Days before this version have no percentage, nor do times without a reading or in local mode.
 - These readings are kept for 400 days on this computer, in the `power-history` folder of the application's data. The notice about a history that cannot be saved or read covers them too.
+- The outdoor weather chart of the *History* view has a legend with its location.
+- It also shows the wind (speed, gusts and direction) and, for today, the forecast up to midnight, dashed or faded.
+- The weather readings are kept for 400 days on this computer, in the `weather-history` folder of the application's data, so they stay visible without internet and in local mode.
+
+### Changed
+
+- The outdoor weather of the *History* view comes from Open-Meteo instead of tado°. It is read at the home's position given by tado°, rounded to about 1 km; nothing else is sent.
 
 ## [1.5.0] - 2026-12-20
 
@@ -128,6 +135,7 @@ First published release.
 - Takeover of the data from the former MyTado app.
 - Installable packages for Linux, Windows and macOS, with their SHA-256 checksums.
 
+[1.6.0]: https://github.com/hansipie/TadoMngr/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/hansipie/TadoMngr/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/hansipie/TadoMngr/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/hansipie/TadoMngr/compare/v1.2.1...v1.3.0

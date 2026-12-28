@@ -16,6 +16,22 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '../..');
 const out = path.join(root, 'docs/screenshots');
 const M = 60000, H = 60 * M;
+// The clock too, here and in the pages (see preload.cjs): the last weekday at 17:44, inside the living room's evening slot, whatever the time
+// of the run.
+const clockShift = (() => {
+  const real = Date.now(), at = new Date(real);
+  at.setHours(17, 44, 0, 0);
+  while (at.getTime() > real || at.getDay() % 6 === 0) at.setDate(at.getDate() - 1);
+  return at.getTime() - real;
+})();
+function shiftClock(shift) {
+  const Real = Date;
+  globalThis.Date = class extends Real {
+    constructor(...args) { if (args.length) super(...args); else super(Real.now() + shift); }
+    static now() { return Real.now() + shift; }
+  };
+}
+shiftClock(clockShift);
 const NOW = Date.now();
 
 // A separate, throw-away profile: nothing of the installed Tado° Manager is read or written.
@@ -104,14 +120,20 @@ function dayReport(room, date) {
     if (last && last.value === i.value && last.to === i.from) last.to = i.to; else acc.push({ ...i });
     return acc;
   }, []);
+  return { id: room.id, name: room.name, from, to, hoursInDay: 24, temperature, humidity, target: merge(target), ranges,
+    heat: merge(heat).filter(i => i.value > 0), stripes: [{ from, to: end, value: 'HOME' }],
+    connected: [{ from, to: end, value: true }] };
+}
+function weather(date) {
+  const from = dayStart(date), to = from + 24 * H, end = Math.min(to, NOW);
   const condition = [{ from, to: from + 8 * H, value: { state: 'NIGHT_CLOUDY', celsius: 4 } },
     { from: from + 8 * H, to: from + 13 * H, value: { state: 'CLOUDY_PARTLY', celsius: 7 } },
     { from: from + 13 * H, to: from + 17 * H, value: { state: 'SUN', celsius: 9 } },
     { from: from + 17 * H, to, value: { state: 'NIGHT_CLEAR', celsius: 5 } }].filter(i => i.from < end)
-    .map(i => ({ ...i, to: Math.min(i.to, end) }));
-  return { id: room.id, name: room.name, from, to, hoursInDay: 24, temperature, humidity, target: merge(target), ranges,
-    heat: merge(heat).filter(i => i.value > 0), stripes: [{ from, to: end, value: 'HOME' }],
-    connected: [{ from, to: end, value: true }], weather: { condition, sunny: [{ from: from + 13 * H, to: Math.min(from + 17 * H, end), value: true }].filter(i => i.to > i.from) } };
+    .map(i => ({ ...i, to: Math.min(i.to, end), forecast: false,
+      value: { ...i.value, wind: i.value.celsius * 2, gust: i.value.celsius * 4, direction: 180 + i.value.celsius * 10 } }));
+  return { place: { name: 'Demo town', latitude: 48.85, longitude: 2.35 }, error: null, condition, sunny: [{ from: from + 13 * H, to: Math.min(from + 17 * H, end), value: true }]
+    .filter(i => i.to > i.from).map(i => ({ ...i, forecast: false, seconds: (i.to - i.from) / 1000 })) };
 }
 
 const quota = { remaining: 87, estimated: false, limit: 100, observedAt: NOW - 2 * M, blockedUntil: null, authBlockedUntil: null,
@@ -148,6 +170,7 @@ const ANSWERS = {
   background: () => ({ autostart: false, tray: true, linux: true }),
   homes: () => [HOME],
   snapshot: () => snapshot(),
+  weather: (_home, date) => weather(new Date(date + 'T12:00:00').getTime()),
   history: (_home, _generation, date) => ROOMS.map(r => dayReport(r, new Date(date + 'T12:00:00').getTime())),
   summary: () => {
     const reading = { homeId: HOME.id, generation: HOME.generation, name: HOME.name, mode: 'cloud', at: NOW - 4 * M, rooms: snapshot() };
@@ -184,7 +207,8 @@ async function shoot(win, name, selector, margin = 0) {
 }
 function open(page, width, height) {
   const win = new BrowserWindow({ width, height, show: false, useContentSize: true,
-    webPreferences: { preload: path.join(here, 'preload.cjs'), offscreen: true, contextIsolation: true, sandbox: true } });
+    webPreferences: { preload: path.join(here, 'preload.cjs'), offscreen: true, contextIsolation: true, sandbox: true,
+      additionalArguments: ['--clock-shift=' + clockShift] } });
   win.webContents.on('console-message', (_event, level, message) => { if (level >= 2 || process.env.DEMO_DEBUG) console.error('[page]', message); });
   void win.loadFile(path.join(root, 'renderer', page));
   return win;

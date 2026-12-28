@@ -1,5 +1,6 @@
 /* Probe history: one card per room, shared time axes and a synchronised cursor.
-   No network data here: everything goes through window.tado.history (dayReport in the main process). */
+   No network data here: everything goes through window.tado: history (dayReport)
+   and weather (Open-Meteo), both read by the main process. */
 // SVG_NS comes from app.js, loaded first: the page's scripts share one global scope, a second declaration would stop this one.
 // Series colours read on both themes. Neutral parts (grid, axis, cursor, background) carry a class instead: the
 // style sheet colours them per theme (a CSS rule wins over the SVG attribute).
@@ -13,7 +14,7 @@ const STATES = ['HOME', 'HOME_LOCATION_BASED_CONTROL_OFF', 'AWAY', 'OVERLAY_ACTI
   'MEASURING_DEVICE_DISCONNECTED', 'OTHER'];
 const stateName = state => (STATES.includes(state) ? t('history.state.' + state) : undefined);
 const weatherName = state => (Object.hasOwn(WEATHER_KIND, state) ? t('weather.' + state) : undefined);
-const OUTSIDE = '#7b8e8f', SUN = '#f2a600';
+const OUTSIDE = '#7b8e8f', SUN = '#f2a600', WIND = '#2a8fa8', GUST = '#a86fc4';
 // Weather families: soft background + icon + label (colour is never the only cue). Text stays #233739.
 const WEATHER_FAMILIES = {
   sun: { fill: '#fbe6a0' }, cloud: { fill: '#dde4e8' }, rain: { fill: '#b8dcee' }, snow: { fill: '#dfe7f8' },
@@ -62,6 +63,8 @@ const GAP_MS = 60 * 60 * 1000; // a line is broken when the probe skipped more t
 const MARGIN = { left: 46, right: 112, top: 12, bottom: 24 };
 let historyData = null, historyDay = null, hoverCharts = [], resizeTimer = null;
 let historyRollover = false;
+// The outdoor weather of the day shown: { place, condition, sunny, error }, with its forecast; null until it is read.
+let historyWeather = null;
 
 const pad2 = n => String(n).padStart(2, '0');
 const isoDay = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -189,7 +192,7 @@ function plot(parent, { width, height, x0, x1, y0, y1, yStep, unit, series, labe
     const drawn = draw(parts[0], 1) + draw(parts[1], 0.4);
     if (!drawn) continue;
     const last = s.kind === 'step' ? [...s.data].reverse().find(i => i.value !== null)?.value : s.data.at(-1)?.[1];
-    if (Number.isFinite(last)) labels.push({ y: y(last), text: s.name, color: s.color });
+    if (Number.isFinite(last) && s.name) labels.push({ y: y(last), text: s.name, color: s.color });
   }
   // Direct labels: avoid overlap by pushing the lower label down.
   labels.sort((a, b) => a.y - b.y);
@@ -284,22 +287,56 @@ const heatBlocks = room => room.heat.filter(i => i.value > 0).map(i => ({ ...i, 
   opacity: HEAT_OPACITY[i.value], title: t('history.heatBlock', { level: heatBlockLevel(room, i) }) }));
 const stateBlocks = room => room.stripes.filter(i => STATE[i.value]).map(i => ({ ...i, fill: STATE[i.value].color,
   title: stateName(i.value), text: t('history.stateLabel.' + i.value), dark: i.value === 'AWAY' }));
+// Where the wind comes from, on eight points.
+const compass = degrees => (Number.isFinite(degrees) ? t('history.compass').split(' ')[Math.round(degrees / 45) % 8] : '');
 const weatherText = w => [Number.isFinite(w?.value.celsius) ? fmt(w.value.celsius) + ' °C' : null,
-  w?.value.state ? `${weatherEmoji[WEATHER_KIND[w.value.state]?.[1]] ?? ''} ${weatherName(w.value.state)}`.trim() : null]
+  w?.value.state ? `${weatherEmoji[WEATHER_KIND[w.value.state]?.[1]] ?? ''} ${weatherName(w.value.state)}`.trim() : null,
+  Number.isFinite(w?.value.wind) ? t('history.wind', { speed: fmt(w.value.wind, 0), from: compass(w.value.direction) }).trim() : null,
+  Number.isFinite(w?.value.gust) ? t('history.gust', { speed: fmt(w.value.gust, 0) }) : null,
+  w?.forecast ? t('history.forecast') : null]
   .filter(Boolean).join(', ') || '—';
 const duration = ms => `${Math.floor(ms / 3600000)} h ${pad2(Math.round((ms % 3600000) / 60000))}`;
 const total = list => list.reduce((s, i) => s + i.to - i.from, 0);
 
+// Hours in a row with the same value make one block; what is read and what is forecast stay apart.
+const joined = intervals => intervals.reduce((list, i) => {
+  const last = list.at(-1);
+  if (last && last.value === i.value && last.to === i.from && last.forecast === i.forecast) last.to = i.to; else list.push({ ...i });
+  return list;
+}, []);
+
+// Where the weather is read: the home's town and position, as tado° gives them, and the source.
+function weatherLegend({ place }) {
+  const position = `${place.latitude.toFixed(2)}, ${place.longitude.toFixed(2)}`;
+  return node('p', t('history.weatherSource', { place: place.name ? `${place.name} (${position})` : position }), 'weather-source');
+}
+
 /* Outdoor weather is home-wide: one card above the rooms, on the same time axis. */
 function weatherCard(host, weather, { width, x0, x1 }) {
-  const steps = weather.condition.filter(i => i.value.celsius !== null).map(i => ({ ...i, value: i.value.celsius }));
-  if (!steps.length && !weather.sunny.length) return;
+  if (!weather.place || !weather.condition.length) {
+    if (weather.place && !weather.error) return;
+    const card = node('article', undefined, 'history-room weather');
+    const head = node('div', undefined, 'history-head');
+    head.append(node('h2', t('history.weather')));
+    card.append(head, node('p', t(weather.place ? 'error.WEATHER_UNAVAILABLE' : 'history.weatherNoPlace'), 'hint'));
+    if (weather.place) card.append(weatherLegend(weather));
+    host.append(card);
+    return;
+  }
+  const stepsOf = field => weather.condition.filter(i => Number.isFinite(i.value[field])).map(i => ({ ...i, value: i.value[field] }));
+  const steps = stepsOf('celsius'), wind = stepsOf('wind'), gusts = stepsOf('gust');
+  const read = list => list.filter(i => !i.forecast), ahead = list => list.filter(i => i.forecast), valuesOf = list => list.map(i => i.value);
+  // Solid for what is read, dashed for the forecast.
+  const lines = (name, color, list, forecast = '') => [{ name, color, kind: 'step', data: read(list) },
+    ...(ahead(list).length ? [{ name: read(list).length ? forecast : name, color, kind: 'step', dash: '3 4', data: ahead(list) }] : [])];
+  const block = i => (i.forecast ? { opacity: 0.7, title: `${i.title} (${t('history.forecast')})` } : {});
   const card = node('article', undefined, 'history-room weather');
   const head = node('div', undefined, 'history-head');
-  const temps = steps.map(i => i.value);
-  head.append(node('h2', t('history.weather')), node('span', temps.length
-    ? t('history.weatherStats', { min: fmt(Math.min(...temps)), max: fmt(Math.max(...temps)), sun: duration(total(weather.sunny.filter(i => i.value))) })
-    : '', 'stats'));
+  const temps = valuesOf(steps), past = valuesOf(read(steps)), next = valuesOf(ahead(steps)), blown = valuesOf(read(gusts));
+  head.append(node('h2', t('history.weather')), node('span', [past.length
+    ? t('history.weatherStats', { min: fmt(Math.min(...past)), max: fmt(Math.max(...past)), sun: duration(read(weather.sunny).reduce((s, i) => s + i.seconds * 1000, 0)) }) : null,
+  blown.length ? t('history.windStats', { gust: fmt(Math.max(...blown), 0) }) : null,
+  next.length ? t('history.forecastStats', { min: fmt(Math.min(...next)), max: fmt(Math.max(...next)) }) : null].filter(Boolean).join(' · '), 'stats'));
   const readout = node('p', t('history.hover'), 'readout');
   card.append(head, readout);
   hoverCharts.push(at => {
@@ -310,13 +347,21 @@ function weatherCard(host, weather, { width, x0, x1 }) {
   if (steps.length) {
     const [y0, y1] = domain(temps, 4, 2);
     plot(card, { width, height: 120, x0, x1, y0, y1, yStep: y1 - y0 > 12 ? 4 : 2, unit: '°', label: t('history.outsideTemperature'),
-      series: [{ name: t('history.outside'), color: OUTSIDE, kind: 'step', data: steps }] });
+      series: lines(t('history.outside'), OUTSIDE, steps, t('history.forecastSeries')) });
   }
-  strip(card, { width, x0, x1, label: t('history.sunStrip'), blocks: weather.sunny.filter(i => i.value)
-    .map(i => ({ ...i, fill: SUN, title: t('weather.SUN'), icon: 'sun' })) });
-  strip(card, { width, x0, x1, label: t('history.sky'), blocks: weather.condition.filter(i => i.value.state)
-    .map(i => ({ ...i, fill: weatherFamily(i.value.state).fill, title: weatherName(i.value.state),
-      text: weatherName(i.value.state), icon: WEATHER_KIND[i.value.state]?.[1], dark: true })) });
+  if (wind.length) {
+    const top = Math.max(20, Math.ceil(Math.max(...valuesOf(wind), ...valuesOf(gusts)) / 10) * 10);
+    plot(card, { width, height: 100, x0, x1, y0: 0, y1: top, yStep: top > 60 ? 40 : top > 30 ? 20 : 10, unit: '', label: t('history.windPlot'),
+      series: [...lines(t('history.gustSeries'), GUST, gusts), ...lines(t('history.windSeries'), WIND, wind)] });
+    strip(card, { width, x0, x1, label: t('history.windStrip'), blocks: joined(weather.condition.map(i => ({ ...i, value: compass(i.value.direction) })))
+      .filter(i => i.value).map(i => ({ ...i, title: t('history.windFrom', { from: i.value }) }))
+      .map(i => ({ ...i, fill: '#bfe0e8', text: i.value, dark: true, ...block(i) })) });
+  }
+  strip(card, { width, x0, x1, label: t('history.sunStrip'), blocks: joined(weather.sunny).filter(i => i.value)
+    .map(i => ({ ...i, title: t('weather.SUN') })).map(i => ({ ...i, fill: SUN, icon: 'sun', ...block(i) })) });
+  strip(card, { width, x0, x1, label: t('history.sky'), blocks: joined(weather.condition.map(i => ({ ...i, value: i.value.state }))).filter(i => i.value)
+    .map(i => ({ ...i, title: weatherName(i.value) })).map(i => ({ ...i, fill: weatherFamily(i.value).fill, ...block(i),
+      text: weatherName(i.value), icon: WEATHER_KIND[i.value]?.[1], dark: true })) });
   const key = node('div', undefined, 'weather-key');
   const present = new Set(weather.condition.map(i => WEATHER_KIND[i.value.state]?.[0]).filter(Boolean));
   for (const [fam, { fill }] of Object.entries(WEATHER_FAMILIES)) {
@@ -329,6 +374,9 @@ function weatherCard(host, weather, { width, x0, x1 }) {
     key.append(item);
   }
   if (key.childElementCount) card.append(key);
+  const legend = weatherLegend(weather);
+  if (weather.error) legend.append(' · ' + t('error.WEATHER_UNAVAILABLE'));
+  card.append(legend);
   host.append(card);
 }
 
@@ -363,7 +411,7 @@ function table(room, x0, x1) {
       ...(ranges.length ? [node('td', band ? `${fmt(band.min)}–${fmt(band.max)} °C` : '—')] : []),
       node('td', !target ? '—' : target.value === null ? 'OFF' : fmt(target.value) + ' °C'),
       node('td', Number.isFinite(hum) ? fmt(hum, 0) + ' %' : '—'), node('td', heatAt(room, at)),
-      node('td', stateName(stateAt(room, at)) ?? '—'), node('td', weatherText(intervalAt(room.weather.condition, at))));
+      node('td', stateName(stateAt(room, at)) ?? '—'), node('td', weatherText(intervalAt(historyWeather?.condition ?? [], at))));
     grid.append(tr);
   }
   details.append(grid);
@@ -399,8 +447,7 @@ function drawHistory() {
   host.classList.toggle('two-cols', twoCols);
   const fullWidth = Math.max(host.clientWidth - CARD_PADDING - 2, MIN_WIDTH);
   const width = twoCols ? Math.floor((host.clientWidth - COLUMN_GAP) / 2) - CARD_PADDING - 2 : fullWidth;
-  const withWeather = ok.find(r => r.weather.condition.length || r.weather.sunny.length);
-  if (withWeather) weatherCard(host, withWeather.weather, { width: fullWidth, x0, x1 });
+  if (historyWeather) weatherCard(host, historyWeather, { width: fullWidth, x0, x1 });
 
   for (const room of historyData) {
     const card = node('article', undefined, 'history-room');
@@ -455,13 +502,27 @@ async function loadHistory() {
   historyRollover = false;
   say(t('history.reading', { date: new Date(day + 'T12:00:00').toLocaleDateString(locale(), { dateStyle: 'full' }) }));
   historyData = await call('history', activeHome.id, activeHome.generation, day);
+  if (historyDay !== day) historyWeather = null;
   historyDay = day;
-  void checkHistoryProblem();
+  void loadWeather().then(checkHistoryProblem);
   void updateCosts();
   renderHistory();
   say(historyData.length ? '' : t('history.noRoom'));
   // Today: the curves continue at once with what the bridge has sent since.
   if (historyDay === isoDay(new Date())) void pullLive();
+}
+
+/* The weather of the day shown, beside the tado° history: neither waits for the other. Today's is asked again every
+   minute; the main process reads it from Open-Meteo every half hour at most. */
+async function loadWeather() {
+  const data = historyData, home = activeHome, day = historyDay;
+  if (!data || !home) return;
+  let weather;
+  try { weather = await call('weather', home.id, day); } catch { return; }
+  if (!historyData || activeHome !== home || historyDay !== day || JSON.stringify(weather) === JSON.stringify(historyWeather)) return;
+  const first = !historyWeather;
+  historyWeather = weather;
+  if (first) renderHistory(); else { liveDirty = true; scheduleLiveRedraw(); }
 }
 
 /* Today's charts follow the live values of the bridge (HomeKit), without any tado° request: each value received
@@ -604,7 +665,7 @@ function refreshHistoryDay() {
   if ($('history').hidden || !activeHome) return;
   if (historyRollover && $('day').value === $('day').max) void run(loadHistory);
   // Without any change from the bridge, the curves still reach "now" every minute.
-  else if (historyData && historyDay === $('day').max) { void pullLive(); void refreshRecords(); }
+  else if (historyData && historyDay === $('day').max) { void pullLive(); void refreshRecords(); void loadWeather(); }
 }
 
 function shiftDay(delta) {
@@ -635,7 +696,7 @@ function showView(view) {
 function updateHistoryCost() { void updateCosts(); }
 
 function resetHistory() {
-  historyData = null; historyDay = null; historyProblem = null;
+  historyData = null; historyDay = null; historyWeather = null; historyProblem = null;
   showHistoryProblem();
   $('history-rooms').replaceChildren();
 }

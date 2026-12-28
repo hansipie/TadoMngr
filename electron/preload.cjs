@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('tado', Object.freeze({
   historyProblem: date => invoke('historyProblem', date),
   historyPower: (homeId, date) => invoke('historyPower', homeId, date),
   historyRanges: (homeId, date) => invoke('historyRanges', homeId, date),
+  weather: (homeId, date) => invoke('weather', homeId, date),
   featureRead: (homeId, generation, resource, params) => invoke('featureRead', homeId, generation, resource, params),
   featureWrite: (homeId, generation, resource, params) => invoke('featureWrite', homeId, generation, resource, params),
   command: (homeId, generation, roomId, command) =>
